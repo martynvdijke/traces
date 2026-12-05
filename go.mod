@@ -22,7 +22,7 @@ require (
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.70.0
-	go.opentelemetry.io/otel/exporters/stdout/stdoutlog v0.23.0
+	go.opentelemetry.io/otel/exporters/stdout/stdoutlog v1.48.0
 	go.opentelemetry.io/otel/exporters/stdout/stdoutmetric v1.48.0
 	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.48.0
 	go.opentelemetry.io/otel/log/global v1.48.0
