@@ -1,3 +1,10 @@
+## [2.7.19](https://github.com/martynvdijke/traces/compare/v2.7.18...v2.7.19) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#149](https://github.com/martynvdijke/traces/issues/149)) ([f605630](https://github.com/martynvdijke/traces/commit/f60563069dd9549bb34298128f0c7bc547a7e36e))
+
 ## [2.7.18](https://github.com/martynvdijke/traces/compare/v2.7.17...v2.7.18) (2026-12-05)
 
 

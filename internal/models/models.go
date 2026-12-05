@@ -252,7 +252,7 @@ type LocationCount struct {
 const (
 	DefaultColor         = "#7c3aed"
 	CurrentSchemaVersion = 27
-	CurrentVersion       = "2.7.18"
+	CurrentVersion       = "2.7.19"
 )
 
 // Helper functions
