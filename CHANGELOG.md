@@ -1,3 +1,10 @@
+## [2.7.18](https://github.com/martynvdijke/traces/compare/v2.7.17...v2.7.18) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deps:** update module go.opentelemetry.io/otel/exporters/stdout/stdoutlog to v1 ([#148](https://github.com/martynvdijke/traces/issues/148)) ([d066d52](https://github.com/martynvdijke/traces/commit/d066d528a3b494a7e611b0917420297197bc39f1))
+
 ## [2.7.17](https://github.com/martynvdijke/traces/compare/v2.7.16...v2.7.17) (2026-12-04)
 
 
