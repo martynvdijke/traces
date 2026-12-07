@@ -101,6 +101,40 @@ type GotifyConfig struct {
 	Enabled bool   `json:"enabled"`
 }
 
+// PushConfig is the administrative FCM configuration. The client fields are
+// handed to the mobile app at runtime (no google-services.json in the build);
+// ServiceAccountJSON is only ever used server-side and is never returned.
+type PushConfig struct {
+	Enabled            bool   `json:"enabled"`
+	ProjectID          string `json:"project_id"`
+	APIKey             string `json:"api_key"`
+	AppID              string `json:"app_id"`
+	MessagingSenderID  string `json:"messaging_sender_id"`
+	ServiceAccountJSON string `json:"service_account_json"`
+}
+
+// PushClientConfig is the public (authenticated) FirebaseOptions payload the
+// app needs to start Firebase. It carries no server credential.
+type PushClientConfig struct {
+	Enabled  bool                `json:"enabled"`
+	Firebase PushFirebaseOptions `json:"firebase"`
+}
+
+type PushFirebaseOptions struct {
+	APIKey            string `json:"api_key"`
+	AppID             string `json:"app_id"`
+	MessagingSenderID string `json:"messaging_sender_id"`
+	ProjectID         string `json:"project_id"`
+}
+
+// PushDevice is one registered FCM registration token.
+type PushDevice struct {
+	Token      string `json:"token"`
+	Platform   string `json:"platform"`
+	DeviceName string `json:"device_name"`
+	AppVersion string `json:"app_version"`
+}
+
 type MemoriesConfig struct {
 	Enabled      bool `json:"enabled"`
 	DaysWindow   int  `json:"days_window"`
@@ -251,7 +285,7 @@ type LocationCount struct {
 // Constants
 const (
 	DefaultColor         = "#7c3aed"
-	CurrentSchemaVersion = 27
+	CurrentSchemaVersion = 28
 	CurrentVersion       = "2.7.19"
 )
 

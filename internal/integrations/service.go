@@ -2,10 +2,12 @@ package integrations
 
 import (
 	"database/sql"
+	"sync"
 
 	"go.opentelemetry.io/otel/trace"
 
 	"traces/internal/logging"
+	"traces/internal/push"
 )
 
 // Service owns all provider integrations and their mutable configuration.
@@ -33,6 +35,11 @@ type Service struct {
 	otelTracesEnabled  bool
 	otelMetricsEnabled bool
 	otelLogsEnabled    bool
+
+	// FCM sender, rebuilt only when the stored credentials change.
+	pushMu        sync.Mutex
+	pushSender    *push.FCM
+	pushSenderKey string
 
 	tracer     trace.Tracer
 	publicMode func() bool

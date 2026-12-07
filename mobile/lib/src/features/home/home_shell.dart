@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../notifications/push_providers.dart';
 import '../../state/providers.dart';
 import '../../widgets/year_selector.dart';
 import '../capture/capture_screen.dart';
@@ -40,6 +41,15 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     ref.invalidate(personEventsProvider);
   }
 
+  Future<void> _signOut() async {
+    // Drop this device's push registration before the session that owns it.
+    await ref
+        .read(notificationControllerProvider.notifier)
+        .unregisterForSignOut();
+    if (!mounted) return;
+    await ref.read(authControllerProvider.notifier).signOut();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -63,8 +73,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           IconButton(
             tooltip: 'Sign out',
             icon: const Icon(Icons.logout),
-            onPressed: () =>
-                ref.read(authControllerProvider.notifier).signOut(),
+            onPressed: _signOut,
           ),
         ],
       ),

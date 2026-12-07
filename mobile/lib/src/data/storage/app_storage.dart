@@ -13,6 +13,7 @@ class AppStorage {
   static const String demoEnabledKey = 'traces.demo_enabled';
   static const String demoUsernameKey = 'traces.demo_username';
   static const String demoPasswordKey = 'traces.demo_password';
+  static const String pushEnabledKey = 'traces.push_enabled';
 
   Future<String?> readServerUrl() => _store.read(serverUrlKey);
 
@@ -51,6 +52,14 @@ class AppStorage {
 
   Future<void> writeDemoPassword(String password) =>
       _store.write(demoPasswordKey, password);
+
+  /// The user's push-notification choice. Kept even across sign-out so the next
+  /// sign-in re-registers the device without asking again.
+  Future<bool> readPushEnabled() async =>
+      (await _store.read(pushEnabledKey)) == 'true';
+
+  Future<void> writePushEnabled(bool enabled) =>
+      _store.write(pushEnabledKey, enabled ? 'true' : 'false');
 
   /// Replaces the stored demo credentials for the connected server. Disabled
   /// servers keep empty values so a previous server's demo login cannot leak

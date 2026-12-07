@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>TRACES - Delete Your Account</title>
-    <meta name="description" content="How to delete your TRACES account and data in the Android app, on the web, or by email.">
+    <meta name="description" content="How to delete your TRACES account and data in the Android app or by email.">
     <meta name="theme-color" content="#B5452B">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="manifest" href="/api/manifest.json">
@@ -325,7 +325,7 @@
 
         .delete-steps {
             display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 0.85rem;
             margin-top: 1.1rem;
         }
@@ -417,6 +417,49 @@
             transition: background 0.18s;
         }
         .delete-mail:hover { background: var(--primary-dark); }
+
+        /* Visible only after /api/csrf-token confirms a signed-in session. */
+        .delete-self {
+            max-width: 70ch;
+            margin-top: 1.25rem;
+            padding: 1.1rem 1.2rem 1.2rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-md);
+            background: var(--bg-card);
+            box-shadow: var(--elevation-sm);
+        }
+        .delete-self h3 {
+            margin-bottom: 0.4rem;
+            font-size: 0.98rem;
+            font-weight: 700;
+            color: var(--text);
+        }
+        .delete-self p { font-size: 0.9rem; line-height: 1.62; color: var(--text); }
+        .delete-self__btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-top: 0.85rem;
+            padding: 0.6rem 1.15rem;
+            border: 1px solid var(--primary);
+            border-radius: 999px;
+            background: var(--primary);
+            color: #fff;
+            font-family: var(--font-sans);
+            font-size: 0.86rem;
+            font-weight: 700;
+            cursor: pointer;
+            transition: background 0.18s, border-color 0.18s, opacity 0.18s;
+        }
+        .delete-self__btn:hover { background: var(--primary-dark); border-color: var(--primary-dark); }
+        .delete-self__btn:disabled { opacity: 0.62; cursor: wait; }
+        .delete-self__status {
+            margin-top: 0.7rem;
+            font-size: 0.82rem;
+            line-height: 1.5;
+            color: var(--text-muted);
+        }
+        .delete-self__status.is-error { color: var(--legal-link); }
 
         .delete-grid {
             display: grid;
@@ -531,14 +574,14 @@
             </span>
             <div>
                 <p><strong>Deletion is permanent.</strong> Once your account is deleted, your memories and uploaded media cannot be recovered from the live service.</p>
-                <p>There is no form on this page. Use one of the three routes below.</p>
+                <p>There is no deletion form on this page. Use the Android app or email below.</p>
             </div>
         </div>
 
         <article class="legal-body delete-body">
             <section id="how-to-delete" aria-labelledby="how-title">
                 <h2 id="how-title"><span class="legal-num" aria-hidden="true">01</span> How to delete your account</h2>
-                <p>Choose the route that works for you. The Android app and the website use the same account, so deleting in either place deletes the same data.</p>
+                <p>Choose the route that works for you. Both routes delete the same account and data.</p>
 
                 <div class="delete-steps">
                     <div class="delete-step">
@@ -554,25 +597,20 @@
                     </div>
 
                     <div class="delete-step">
-                        <span class="delete-step__label">Web browser</span>
-                        <h3>On this website</h3>
-                        <ol>
-                            <li><a href="/login.html">Sign in</a> to your account.</li>
-                            <li>Open <strong>Settings &rarr; Account</strong>.</li>
-                            <li>Choose <strong>Delete account</strong>.</li>
-                            <li>Type <code>DELETE</code> to confirm.</li>
-                        </ol>
-                        <p class="delete-step__note">You must be signed in to delete from the web. If you cannot sign in, use email instead.</p>
-                    </div>
-
-                    <div class="delete-step">
                         <span class="delete-step__label">Email fallback</span>
-                        <h3>If you cannot sign in</h3>
+                        <h3>If you cannot use the app</h3>
                         <p>Email the operator with the subject <strong>&ldquo;Account deletion request&rdquo;</strong>. Write from the email address linked to your account if you have one, and include your username.</p>
                         <p class="delete-step__note">The operator may ask for enough information to confirm that the account is yours before deleting it.</p>
                         <a class="delete-mail" href="mailto:{{LEGAL_CONTROLLER_EMAIL}}?subject=Account%20deletion%20request">Email {{LEGAL_CONTROLLER_EMAIL}}</a>
                     </div>
                 </div>
+
+                <section id="web-delete" class="delete-self" aria-labelledby="web-delete-title" hidden>
+                    <h3 id="web-delete-title">You are signed in on this browser</h3>
+                    <p>You can delete this account here without opening the app. This permanently removes your profile, memories, uploaded media, and sessions, exactly as deleting in the app does.</p>
+                    <button type="button" class="delete-self__btn" id="web-delete-btn">Delete my account</button>
+                    <p class="delete-self__status" id="web-delete-status" role="status" aria-live="polite"></p>
+                </section>
             </section>
 
             <section id="what-is-deleted" aria-labelledby="deleted-title">
@@ -659,5 +697,69 @@
             </nav>
         </div>
     </footer>
+    <script>
+    (function () {
+        'use strict';
+        var panel = document.getElementById('web-delete');
+        var button = document.getElementById('web-delete-btn');
+        var status = document.getElementById('web-delete-status');
+        var csrfToken = '';
+
+        function setStatus(message, isError) {
+            if (!status) return;
+            status.textContent = message;
+            status.classList.toggle('is-error', !!isError);
+        }
+
+        // Only offer the web deletion button when a signed-in session exists.
+        fetch('/api/csrf-token', {
+            credentials: 'same-origin',
+            headers: { 'Accept': 'application/json' }
+        }).then(function (res) {
+            if (!res.ok) return null;
+            return res.json();
+        }).then(function (data) {
+            if (!data || !data.token) return;
+            csrfToken = data.token;
+            if (panel) panel.hidden = false;
+        }).catch(function () {
+            // Anonymous visitor or network problem: keep the panel hidden.
+        });
+
+        if (!button) return;
+        button.addEventListener('click', function () {
+            if (!csrfToken) return;
+            button.disabled = true;
+            setStatus('Deleting your account\u2026', false);
+
+            fetch('/api/me', {
+                method: 'DELETE',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-CSRF-Token': csrfToken
+                },
+                body: JSON.stringify({ confirm: 'DELETE' })
+            }).then(function (res) {
+                if (res.ok) {
+                    window.location.assign('/');
+                    return;
+                }
+                if (res.status === 401) {
+                    if (panel) panel.hidden = true;
+                    return;
+                }
+                return res.json().catch(function () { return {}; }).then(function (data) {
+                    setStatus((data && data.error) || 'Deletion failed. Please try again or email the operator.', true);
+                    button.disabled = false;
+                });
+            }).catch(function () {
+                setStatus('Deletion failed. Check your connection and try again, or email the operator.', true);
+                button.disabled = false;
+            });
+        });
+    })();
+    </script>
 </body>
 </html>

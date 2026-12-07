@@ -65,6 +65,7 @@ async function init(): Promise<void> {
   initAutocomplete('event-location', 'location-autocomplete', 'location');
   initTagAutocomplete();
   loadGotifyConfig();
+  loadPushConfig();
   loadMemoriesConfig();
   loadEmailConfig();
   loadMemories();
@@ -1341,6 +1342,57 @@ async function testGotify(): Promise<void> {
     : '<div class="alert alert-danger">Error: ' + (data.error || '') + '</div>';
 }
 
+async function loadPushConfig(): Promise<void> {
+  try {
+    const res = await fetch('/api/push/settings');
+    const cfg = await res.json();
+    (document.getElementById('push-project-id') as HTMLInputElement).value = cfg.project_id || '';
+    (document.getElementById('push-api-key') as HTMLInputElement).value = cfg.api_key || '';
+    (document.getElementById('push-app-id') as HTMLInputElement).value = cfg.app_id || '';
+    (document.getElementById('push-sender-id') as HTMLInputElement).value = cfg.messaging_sender_id || '';
+    const serviceAccount = document.getElementById('push-service-account') as HTMLTextAreaElement;
+    serviceAccount.value = '';
+    if (cfg.service_account_json) {
+      serviceAccount.placeholder = '•••• configured — leave blank to keep the stored key';
+    }
+    (document.getElementById('push-enabled') as HTMLInputElement).checked = cfg.enabled || false;
+  } catch (e) { }
+}
+
+document.getElementById('push-form')!.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const data = {
+    project_id: (document.getElementById('push-project-id') as HTMLInputElement).value.trim(),
+    api_key: (document.getElementById('push-api-key') as HTMLInputElement).value.trim(),
+    app_id: (document.getElementById('push-app-id') as HTMLInputElement).value.trim(),
+    messaging_sender_id: (document.getElementById('push-sender-id') as HTMLInputElement).value.trim(),
+    service_account_json: (document.getElementById('push-service-account') as HTMLTextAreaElement).value.trim(),
+    enabled: (document.getElementById('push-enabled') as HTMLInputElement).checked
+  };
+  const res = await fetch('/api/push/settings', {
+    method: 'POST',
+    headers: csrfHeaders('application/json'),
+    body: JSON.stringify(data)
+  });
+  const result = await res.json();
+  document.getElementById('push-result')!.innerHTML = res.ok
+    ? '<div class="alert alert-success">Push settings saved.</div>'
+    : '<div class="alert alert-danger">Error: ' + (result.error || '') + '</div>';
+});
+
+async function testPush(): Promise<void> {
+  const el = document.getElementById('push-result')!;
+  el.innerHTML = '<div class="alert alert-info">Sending test...</div>';
+  await ensureCSRF();
+  const res = await fetch('/api/push/test', { method: 'POST', headers: csrfHeaders() });
+  const data = await res.json();
+  el.innerHTML = res.ok
+    ? '<div class="alert alert-success">Sent to ' + (data.sent || 0) + ' device(s)'
+      + (data.failed ? ', ' + data.failed + ' failed' : '')
+      + (data.unregistered ? ', ' + data.unregistered + ' stale token(s) removed' : '') + '.</div>'
+    : '<div class="alert alert-danger">Error: ' + (data.error || '') + '</div>';
+}
+
 function logout(): void {
   fetch('/api/logout', { method: 'POST' }).then(() => window.location.href = '/login.html');
 }
@@ -2523,6 +2575,7 @@ init();
 (window as any).sendMemoriesNow = sendMemoriesNow;
 (window as any).loadMemories = loadMemories;
 (window as any).testGotify = testGotify;
+(window as any).testPush = testPush;
 (window as any).testImmich = testImmich;
 (window as any).loadImmichMemories = loadImmichMemories;
 (window as any).importSelectedImmichMemories = importSelectedImmichMemories;

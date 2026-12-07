@@ -15,6 +15,22 @@ void main() {
     expect(manifest, contains('android:usesCleartextTraffic="true"'));
   });
 
+  test('manifest allows push notifications and names the tray channel', () {
+    expect(
+      manifest,
+      contains('android.permission.POST_NOTIFICATIONS'),
+      reason: 'Android 13+ refuses to post a notification without the grant',
+    );
+    expect(
+      manifest,
+      contains('com.google.firebase.messaging.default_notification_icon'),
+    );
+    expect(
+      manifest,
+      contains('com.google.firebase.messaging.default_notification_channel_id'),
+    );
+  });
+
   test('manifest keeps the session out of Android backups', () {
     expect(manifest, contains('android:allowBackup="false"'));
     expect(manifest, contains('android:fullBackupContent="false"'));

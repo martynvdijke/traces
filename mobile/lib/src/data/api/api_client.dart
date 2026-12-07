@@ -189,6 +189,37 @@ class ApiClient {
     );
   }
 
+  // --- Push notifications ---------------------------------------------------
+
+  /// `GET /api/push/config` → the FirebaseOptions for this instance, or
+  /// `enabled: false` when the administrator has not configured push.
+  Future<Map<String, dynamic>> fetchPushConfig() async =>
+      _asJsonObject(await getJson('/api/push/config'));
+
+  /// `POST /api/push/devices` — registers this device's FCM token.
+  Future<void> registerPushDevice({
+    required String token,
+    required String platform,
+    required String deviceName,
+    required String appVersion,
+  }) async {
+    await _send(
+      () => _dio.post<dynamic>('/api/push/devices', data: {
+        'token': token,
+        'platform': platform,
+        'device_name': deviceName,
+        'app_version': appVersion,
+      }),
+    );
+  }
+
+  /// `DELETE /api/push/devices` — removes this device's token.
+  Future<void> unregisterPushDevice(String token) async {
+    await _send(
+      () => _dio.delete<dynamic>('/api/push/devices', data: {'token': token}),
+    );
+  }
+
   Map<String, dynamic> _asJsonObject(dynamic data) =>
       data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
 

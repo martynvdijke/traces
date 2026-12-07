@@ -336,6 +336,14 @@ func main() {
 			auth.GET("/gotify/config", authSvc.RequireAdmin(), integrationsSvc.GetGotifyConfig)
 			auth.POST("/gotify/config", authSvc.RequireAdmin(), integrationsSvc.SaveGotifyConfig)
 			auth.POST("/gotify/test", authSvc.RequireAdmin(), integrationsSvc.TestGotify)
+			// FCM push: the app reads FirebaseOptions after login, registers
+			// its own device token, and administrators configure delivery.
+			auth.GET("/push/config", integrationsSvc.GetPushClientConfig)
+			auth.POST("/push/devices", integrationsSvc.RegisterPushDevice)
+			auth.DELETE("/push/devices", integrationsSvc.UnregisterPushDevice)
+			auth.GET("/push/settings", authSvc.RequireAdmin(), integrationsSvc.GetPushConfig)
+			auth.POST("/push/settings", authSvc.RequireAdmin(), integrationsSvc.SavePushConfig)
+			auth.POST("/push/test", authSvc.RequireAdmin(), integrationsSvc.TestPush)
 			auth.GET("/memories", integrationsSvc.GetMemories)
 			auth.GET("/memories/config", authSvc.RequireAdmin(), integrationsSvc.GetMemoriesConfig)
 			auth.POST("/memories/config", authSvc.RequireAdmin(), integrationsSvc.SaveMemoriesConfig)

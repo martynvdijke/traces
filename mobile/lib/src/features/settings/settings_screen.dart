@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/api/api_exception.dart';
+import '../../notifications/push_providers.dart';
 import '../../state/providers.dart';
 import '../../widgets/traces_logo.dart';
 import 'legal_screen.dart';
@@ -82,6 +83,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   Future<void> _signOut() async {
     final navigator = Navigator.of(context);
+    // Drop this device's push registration before the session that owns it.
+    await ref
+        .read(notificationControllerProvider.notifier)
+        .unregisterForSignOut();
     await ref.read(authControllerProvider.notifier).signOut();
     navigator.popUntil((route) => route.isFirst);
   }
@@ -124,6 +129,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
+    final notifications = ref.watch(notificationControllerProvider);
     final scheme = Theme.of(context).colorScheme;
     final privacyEnabled =
         !_privacyLoading &&
@@ -163,6 +169,50 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 title: const Text('Sign out'),
                 onTap: _signOut,
               ),
+            ],
+          ),
+          const _SectionHeader('Notifications'),
+          _SectionCard(
+            children: [
+              if (!notifications.available)
+                const ListTile(
+                  key: Key('settings-push-unavailable'),
+                  leading: Icon(Icons.notifications_off_outlined),
+                  title: Text('Push notifications'),
+                  subtitle: Text(
+                    'This server has not enabled push notifications.',
+                  ),
+                )
+              else
+                SwitchListTile(
+                  key: const Key('settings-push'),
+                  secondary: const Icon(Icons.notifications_active_outlined),
+                  title: const Text('Push notifications'),
+                  subtitle: Text(
+                    notifications.busy
+                        ? 'Saving…'
+                        : notifications.enabled
+                        ? 'Alerts for new memories are sent to this device.'
+                        : 'Get an alert when something is added to this server.',
+                  ),
+                  value: notifications.enabled,
+                  onChanged: notifications.busy
+                      ? null
+                      : (value) => ref
+                            .read(notificationControllerProvider.notifier)
+                            .setEnabled(value),
+                ),
+              if (notifications.error.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      notifications.error,
+                      style: TextStyle(color: scheme.error),
+                    ),
+                  ),
+                ),
             ],
           ),
           const _SectionHeader('Data & privacy'),
@@ -460,6 +510,9 @@ class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
       _error = null;
     });
     try {
+      await ref
+          .read(notificationControllerProvider.notifier)
+          .unregisterForSignOut();
       await ref.read(apiClientProvider).deleteAccount();
       await ref.read(authControllerProvider.notifier).signOutAfterDeletion();
       if (!mounted) return;

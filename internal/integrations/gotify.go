@@ -83,8 +83,15 @@ func (s *Service) TestGotify(c *gin.Context) {
 }
 
 // SendGotifyNotification sends a Gotify notification async (no-op when disabled).
+// It also fans the same message out to registered FCM devices, so every
+// notify-worthy event in the app reaches the mobile app without touching each
+// call site.
 func (s *Service) SendGotifyNotification(title, message string) {
-	if s == nil || !s.gotifyEnabled || s.gotifyURL == "" || s.gotifyToken == "" {
+	if s == nil {
+		return
+	}
+	s.SendPushNotification(title, message)
+	if !s.gotifyEnabled || s.gotifyURL == "" || s.gotifyToken == "" {
 		return
 	}
 	payload := map[string]any{

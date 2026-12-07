@@ -351,6 +351,25 @@ func CreateTables(db *sql.DB) {
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			min_severity TEXT NOT NULL DEFAULT 'warn'
 		)`,
+		`CREATE TABLE IF NOT EXISTS push_settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			enabled INTEGER DEFAULT 0,
+			project_id TEXT DEFAULT '',
+			api_key TEXT DEFAULT '',
+			app_id TEXT DEFAULT '',
+			messaging_sender_id TEXT DEFAULT '',
+			service_account_json TEXT DEFAULT ''
+		)`,
+		`CREATE TABLE IF NOT EXISTS push_devices (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			token TEXT UNIQUE NOT NULL,
+			platform TEXT DEFAULT '',
+			device_name TEXT DEFAULT '',
+			app_version TEXT DEFAULT '',
+			user_id INTEGER DEFAULT 0,
+			created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+			last_seen TEXT DEFAULT CURRENT_TIMESTAMP
+		)`,
 	}
 
 	for _, q := range queries {
@@ -412,6 +431,11 @@ func seedDefaults(db *sql.DB) {
 	db.QueryRow("SELECT COUNT(*) FROM otel_settings").Scan(&count)
 	if count == 0 {
 		db.Exec("INSERT INTO otel_settings (id, endpoint, traces_enabled, metrics_enabled, logs_enabled) VALUES (1, '', 0, 0, 0)")
+	}
+
+	db.QueryRow("SELECT COUNT(*) FROM push_settings").Scan(&count)
+	if count == 0 {
+		db.Exec("INSERT INTO push_settings (id, enabled, project_id, api_key, app_id, messaging_sender_id, service_account_json) VALUES (1, 0, '', '', '', '', '')")
 	}
 }
 
@@ -650,6 +674,28 @@ func RunMigration(db *sql.DB, fromVersion int) error {
 		migExec(`ALTER TABLE timeline_events ADD COLUMN reveal_at TEXT DEFAULT ''`)
 		migExec(`ALTER TABLE timeline_events ADD COLUMN revealed_at TEXT DEFAULT ''`)
 		migExec(`CREATE INDEX IF NOT EXISTS idx_timeline_events_reveal_at ON timeline_events(reveal_at) WHERE reveal_at <> ''`)
+	case 27:
+		// FCM push: instance settings plus the per-device registration tokens.
+		migExec(`CREATE TABLE IF NOT EXISTS push_settings (
+			id INTEGER PRIMARY KEY CHECK (id = 1),
+			enabled INTEGER DEFAULT 0,
+			project_id TEXT DEFAULT '',
+			api_key TEXT DEFAULT '',
+			app_id TEXT DEFAULT '',
+			messaging_sender_id TEXT DEFAULT '',
+			service_account_json TEXT DEFAULT ''
+		)`)
+		migExec(`INSERT OR IGNORE INTO push_settings (id, enabled, project_id, api_key, app_id, messaging_sender_id, service_account_json) VALUES (1, 0, '', '', '', '', '')`)
+		migExec(`CREATE TABLE IF NOT EXISTS push_devices (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			token TEXT UNIQUE NOT NULL,
+			platform TEXT DEFAULT '',
+			device_name TEXT DEFAULT '',
+			app_version TEXT DEFAULT '',
+			user_id INTEGER DEFAULT 0,
+			created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+			last_seen TEXT DEFAULT CURRENT_TIMESTAMP
+		)`)
 	}
 	return migErr
 }

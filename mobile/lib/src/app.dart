@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,12 +8,18 @@ import 'config.dart';
 import 'features/auth/login_screen.dart';
 import 'features/home/home_shell.dart';
 import 'features/onboarding/server_url_screen.dart';
+import 'notifications/push_providers.dart';
+import 'notifications/push_service.dart';
 import 'state/providers.dart';
 import 'telemetry/telemetry.dart';
 import 'theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Registered before the app starts so a data message that wakes the
+  // background isolate finds a handler. The handler only logs; the tray draws
+  // notification messages by itself.
+  FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
   runApp(const ProviderScope(child: TracesApp()));
 }
 
@@ -25,12 +32,29 @@ class TracesApp extends ConsumerStatefulWidget {
 }
 
 class _TracesAppState extends ConsumerState<TracesApp> {
+  /// Lets a foreground push be shown as an in-app banner: the system tray only
+  /// draws notifications while the app is in the background.
+  final GlobalKey<ScaffoldMessengerState> _messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+  StreamSubscription<RemoteMessage>? _foregroundPush;
+
   @override
   void initState() {
     super.initState();
     // Fire-and-forget: tracing must never delay the first frame or fail the
     // app when the device is offline or the server has no OTLP endpoint.
     unawaited(_startTelemetry());
+    // The stream is silent until Firebase is started for a signed-in user.
+    _foregroundPush = ref
+        .read(pushServiceProvider)
+        .foregroundMessages
+        .listen(_showForegroundMessage);
+  }
+
+  @override
+  void dispose() {
+    _foregroundPush?.cancel();
+    super.dispose();
   }
 
   Future<void> _startTelemetry() async {
@@ -46,15 +70,33 @@ class _TracesAppState extends ConsumerState<TracesApp> {
     await Telemetry.instance.startFromServer(serverUrl);
   }
 
+  void _showForegroundMessage(RemoteMessage message) {
+    final notification = message.notification;
+    final parts = [
+      notification?.title?.trim() ?? '',
+      notification?.body?.trim() ?? '',
+    ].where((part) => part.isNotEmpty);
+    final text = parts.join(' — ');
+    _messengerKey.currentState?.showSnackBar(
+      SnackBar(content: Text(text.isEmpty ? 'New TRACES notification' : text)),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'TRACES',
-    debugShowCheckedModeBanner: false,
-    theme: TracesTheme.light(),
-    darkTheme: TracesTheme.dark(),
-    themeMode: ThemeMode.system,
-    home: const AppRoot(),
-  );
+  Widget build(BuildContext context) {
+    // Starting push is a side effect of becoming authenticated; watching the
+    // controller keeps it alive and lets it restore the saved device choice.
+    ref.watch(notificationControllerProvider);
+    return MaterialApp(
+      title: 'TRACES',
+      debugShowCheckedModeBanner: false,
+      scaffoldMessengerKey: _messengerKey,
+      theme: TracesTheme.light(),
+      darkTheme: TracesTheme.dark(),
+      themeMode: ThemeMode.system,
+      home: const AppRoot(),
+    );
+  }
 }
 
 /// Chooses the top-level screen from the authentication state.
