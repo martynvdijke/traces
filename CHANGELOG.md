@@ -1,3 +1,10 @@
+# [2.8.0](https://github.com/martynvdijke/traces/compare/v2.7.19...v2.8.0) (2026-12-07)
+
+
+### Features
+
+* **notifications:** enable Firebase Cloud Messaging ([99a12dc](https://github.com/martynvdijke/traces/commit/99a12dcbb322d6477af01d16e76e2b16fc62fbe9))
+
 ## [2.7.19](https://github.com/martynvdijke/traces/compare/v2.7.18...v2.7.19) (2026-12-05)
 
 
