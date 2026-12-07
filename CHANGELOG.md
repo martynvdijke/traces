@@ -1,3 +1,10 @@
+# [2.9.0](https://github.com/martynvdijke/traces/compare/v2.8.0...v2.9.0) (2026-12-07)
+
+
+### Features
+
+* **trmnl:** polish plugin metadata and layout ([573a05e](https://github.com/martynvdijke/traces/commit/573a05e82375cd35d9a132cbdf1ca36777f91ce9))
+
 # [2.8.0](https://github.com/martynvdijke/traces/compare/v2.7.19...v2.8.0) (2026-12-07)
 
 
