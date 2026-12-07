@@ -39,9 +39,9 @@ custom_fields:
   help_text: Please include http:// or https://
 - keyname: bio
   name: About This Plugin
-  category: entertainment
+  category: education
   field_type: author_bio
-  description: This month in history highlights from my TRACES timeline, straight on the wall.
+  description: "Bring this month in history to your wall. This plugin reads a self-hosted TRACES timeline and highlights notable events, people, and anniversaries for the current month, with layouts for full, half, and quadrant screens. It is a calm, low-refresh display for a study, classroom, or hallway, and it works well as a conversation starter. Configure the TRACES address once; the plugin handles the rest and shows a clear offline state when needed."
   github_url: https://github.com/martynvdijke/traces
   learn_more_url: https://traces.vandijke.xyz/
   email_address: martyn@vandijke.xyz
