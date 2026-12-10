@@ -4,4 +4,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Development against a local self-hosted server over plain HTTP.
+         Release builds keep the platform default (cleartext blocked) so the
+         session cookie is never sent unencrypted. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

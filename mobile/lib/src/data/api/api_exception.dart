@@ -12,6 +12,12 @@ class ApiException implements Exception {
 
   bool get isUnauthorized => statusCode == 401;
 
+  bool get isForbidden => statusCode == 403;
+
+  /// A rejected session (expired cookie or revoked access) as opposed to a
+  /// transient network/timeout failure.
+  bool get isAuthFailure => isUnauthorized || isForbidden;
+
   factory ApiException.fromDio(DioException error) {
     final response = error.response;
     final data = response?.data;

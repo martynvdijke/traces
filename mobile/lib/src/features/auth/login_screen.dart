@@ -47,9 +47,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       MaterialPageRoute(builder: (_) => const OidcWebViewScreen()),
     );
     if (!mounted || cookie == null || cookie.isEmpty) return;
-    await ref
-        .read(authControllerProvider.notifier)
-        .completeOidcSignIn(cookie);
+    try {
+      await ref
+          .read(authControllerProvider.notifier)
+          .completeOidcSignIn(cookie);
+    } on Object catch (error) {
+      // The controller normally records a CSRF/network failure as auth state;
+      // this is a last-resort guard so it can never escape as an uncaught
+      // exception from the navigation callback. The cookie stays saved.
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not complete sign-in: $error'),
+        ),
+      );
+    }
   }
 
   Future<void> _signInWithDemo() async {

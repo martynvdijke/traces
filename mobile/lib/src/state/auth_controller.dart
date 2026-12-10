@@ -22,9 +22,24 @@ class AuthController extends Notifier<AuthState> {
   late final AppStorage _storage;
   bool _restoreStarted = false;
 
+  /// Background retry used when the persisted session could not be verified
+  /// because the server was unreachable (offline launch).
+  Timer? _reconnectTimer;
+  int _reconnectAttempt = 0;
+
+  /// Guards the one-shot transition to `needsLogin` when the session expires.
+  bool _expiring = false;
+
   @override
   AuthState build() {
     _storage = ref.watch(appStorageProvider);
+    // Central hook: any 401/403 from the API client is routed here, so a
+    // mid-session expiry returns to login exactly once.
+    client.onAuthExpired = _handleAuthExpired;
+    ref.onDispose(() {
+      _reconnectTimer?.cancel();
+      client.onAuthExpired = null;
+    });
     if (!_restoreStarted) {
       _restoreStarted = true;
       scheduleMicrotask(_restore);
@@ -71,6 +86,9 @@ class AuthController extends Notifier<AuthState> {
     client.applySession(cookie);
     try {
       await client.ensureCsrfToken();
+      // Probe an authenticated endpoint; the CSRF token alone can succeed with
+      // a server that no longer honours the cookie.
+      await client.fetchPrivacySettings();
       state = AuthState(
         status: AuthStatus.authenticated,
         serverUrl: url,
@@ -81,19 +99,102 @@ class AuthController extends Notifier<AuthState> {
         demoPassword: demoPassword,
       );
     } on ApiException catch (error) {
-      if (error.isUnauthorized) {
+      if (error.isAuthFailure) {
+        // The server rejected the cookie: this is a real expiry.
         await _storage.clearSessionCookie();
+        client.applySession(null);
+        state = AuthState(
+          status: AuthStatus.needsLogin,
+          serverUrl: url,
+          username: username,
+          oidcEnabled: oidcEnabled,
+          demoEnabled: demoEnabled,
+          demoUsername: demoUsername,
+          demoPassword: demoPassword,
+          error: 'Your session expired. Please sign in again.',
+        );
+        return;
       }
+
+      // Network/timeout: keep the cookie, stay signed in, and retry in the
+      // background so an offline launch does not look like a sign-out.
       state = AuthState(
-        status: AuthStatus.needsLogin,
+        status: AuthStatus.authenticated,
         serverUrl: url,
         username: username,
         oidcEnabled: oidcEnabled,
         demoEnabled: demoEnabled,
         demoUsername: demoUsername,
         demoPassword: demoPassword,
-        error: error.isUnauthorized ? null : error.message,
+        reconnecting: true,
       );
+      _scheduleReconnect();
+    }
+  }
+
+  /// Central 401/403 sink wired into [ApiClient]. Ignored unless the app is
+  /// currently authenticated, so failed logins and onboarding probes do not
+  /// trigger a spurious sign-out.
+  void _handleAuthExpired() {
+    if (!state.isAuthenticated) return;
+    unawaited(_expireSession());
+  }
+
+  /// Drops the rejected session and returns to the login screen with a clear
+  /// message. Used for both restore-time and mid-session expiry.
+  Future<void> _expireSession() async {
+    if (_expiring || !state.isAuthenticated) return;
+    _expiring = true;
+    _reconnectTimer?.cancel();
+    final previous = state;
+    state = AuthState(
+      status: AuthStatus.needsLogin,
+      serverUrl: previous.serverUrl,
+      username: previous.username,
+      oidcEnabled: previous.oidcEnabled,
+      demoEnabled: previous.demoEnabled,
+      demoUsername: previous.demoUsername,
+      demoPassword: previous.demoPassword,
+      setupRequired: previous.setupRequired,
+      error: 'Your session expired. Please sign in again.',
+    );
+    client.applySession(null);
+    try {
+      await _storage.clearSessionCookie();
+    } finally {
+      _expiring = false;
+    }
+  }
+
+  void _scheduleReconnect() {
+    _reconnectTimer?.cancel();
+    _reconnectAttempt = 0;
+    _armReconnect();
+  }
+
+  void _armReconnect() {
+    _reconnectTimer?.cancel();
+    final seconds = _reconnectAttempt == 0
+        ? 3
+        : (_reconnectAttempt >= 9 ? 30 : 3 + _reconnectAttempt * 3);
+    _reconnectTimer = Timer(Duration(seconds: seconds), _attemptReconnect);
+  }
+
+  Future<void> _attemptReconnect() async {
+    if (!state.isAuthenticated || !state.reconnecting) return;
+    try {
+      await client.ensureCsrfToken();
+      await client.fetchPrivacySettings();
+      if (!state.isAuthenticated) return;
+      _reconnectAttempt = 0;
+      state = state.copyWith(reconnecting: false, clearError: true);
+    } on ApiException catch (error) {
+      if (error.isAuthFailure) {
+        await _expireSession();
+        return;
+      }
+      _reconnectAttempt++;
+      _armReconnect();
     }
   }
 
@@ -145,6 +246,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> forgetServer() async {
+    _reconnectTimer?.cancel();
     client.applySession(null);
     await _storage.clearSessionCookie();
     state = const AuthState(
@@ -181,12 +283,15 @@ class AuthController extends Notifier<AuthState> {
         return false;
       }
 
+      _reconnectTimer?.cancel();
+      _reconnectAttempt = 0;
       await _storage.writeSessionCookie(cookie);
       await _storage.writeUsername(trimmed);
       state = state.copyWith(
         status: AuthStatus.authenticated,
         username: trimmed,
         setupRequired: false,
+        reconnecting: false,
         clearError: true,
       );
       return true;
@@ -197,11 +302,31 @@ class AuthController extends Notifier<AuthState> {
   }
 
   /// Completes sign-in with a `session` cookie captured from the OIDC WebView.
+  ///
+  /// The cookie is persisted before the CSRF handshake so a transient failure
+  /// does not throw away a valid session; the error is surfaced and the user
+  /// can retry (or relaunch, where restore probes it again).
   Future<void> completeOidcSignIn(String sessionCookie) async {
     client.applySession(sessionCookie);
     await _storage.writeSessionCookie(sessionCookie);
-    await client.ensureCsrfToken();
-    state = state.copyWith(status: AuthStatus.authenticated, clearError: true);
+    try {
+      await client.ensureCsrfToken();
+      _reconnectTimer?.cancel();
+      _reconnectAttempt = 0;
+      state = state.copyWith(
+        status: AuthStatus.authenticated,
+        reconnecting: false,
+        clearError: true,
+      );
+    } on ApiException catch (error) {
+      state = state.copyWith(
+        status: AuthStatus.needsLogin,
+        error: error.isAuthFailure
+            ? 'Your session expired while signing in. Please try again.'
+            : 'Signed in, but the session could not be verified '
+                '(${error.message}). Check your connection and try again.',
+      );
+    }
   }
 
   /// Signs in with the demo credentials advertised by the server for app
@@ -218,6 +343,7 @@ class AuthController extends Notifier<AuthState> {
   }
 
   Future<void> signOut() async {
+    _reconnectTimer?.cancel();
     final previous = state;
     state = state.copyWith(status: AuthStatus.loading, clearError: true);
     await client.logout();
@@ -237,6 +363,7 @@ class AuthController extends Notifier<AuthState> {
   /// already destroyed the session, so calling `/api/logout` would just fail;
   /// only the local cookie is dropped.
   Future<void> signOutAfterDeletion() async {
+    _reconnectTimer?.cancel();
     final previous = state;
     client.applySession(null);
     await _storage.clearSessionCookie();

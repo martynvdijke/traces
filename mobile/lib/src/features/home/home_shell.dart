@@ -52,6 +52,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = ref.watch(authControllerProvider);
     return Scaffold(
       appBar: AppBar(
         title: Text(_titles[_index]),
@@ -77,14 +78,51 @@ class _HomeShellState extends ConsumerState<HomeShell> {
           ),
         ],
       ),
-      body: IndexedStack(
-        index: _index,
-        children: const [
-          TimelineScreen(),
-          MapScreen(),
-          CaptureScreen(),
-          HeatmapScreen(),
-          CompareScreen(),
+      body: Column(
+        children: [
+          // Shown when a persisted session was restored while offline; the
+          // controller keeps retrying the session probe in the background.
+          if (auth.reconnecting)
+            Material(
+              color: Theme.of(context).colorScheme.secondaryContainer,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'Reconnecting to the server…',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _index,
+              children: const [
+                TimelineScreen(),
+                MapScreen(),
+                CaptureScreen(),
+                HeatmapScreen(),
+                CompareScreen(),
+              ],
+            ),
+          ),
         ],
       ),
       bottomNavigationBar: NavigationBar(

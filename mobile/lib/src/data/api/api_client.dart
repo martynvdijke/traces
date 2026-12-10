@@ -68,13 +68,19 @@ class ApiClient {
       ..responseType = ResponseType.json
       ..headers['Accept'] = 'application/json';
     _dio.interceptors.add(
-      InterceptorsWrapper(onRequest: _onRequest),
+      InterceptorsWrapper(onRequest: _onRequest, onError: _onError),
     );
   }
 
   final Dio _dio;
   String? _sessionCookie;
   String? _csrfToken;
+
+  /// Called once when the server rejects the session with 401/403, so the
+  /// auth layer can return to the login screen for mid-session expiry. Login
+  /// and restore requests are ignored by that handler while unauthenticated.
+  void Function()? onAuthExpired;
+  bool _authExpiredNotified = false;
 
   String get baseUrl => _dio.options.baseUrl;
   set baseUrl(String value) => _dio.options.baseUrl = value;
@@ -85,10 +91,11 @@ class ApiClient {
   /// Applies a session cookie (from login, OIDC, or secure storage) and
   /// invalidates any cached CSRF token.
   void applySession(String? sessionCookie) {
-    _sessionCookie = (sessionCookie == null || sessionCookie.isEmpty)
-        ? null
-        : sessionCookie;
+    final hasSession = sessionCookie != null && sessionCookie.isNotEmpty;
+    _sessionCookie = hasSession ? sessionCookie : null;
     _csrfToken = null;
+    // A fresh session may expire again; re-arm the one-shot notification.
+    if (hasSession) _authExpiredNotified = false;
   }
 
   void _onRequest(RequestOptions options, RequestInterceptorHandler handler) {
@@ -103,6 +110,15 @@ class ApiClient {
       options.headers['X-CSRF-Token'] = token;
     }
     handler.next(options);
+  }
+
+  void _onError(DioException error, ErrorInterceptorHandler handler) {
+    final status = error.response?.statusCode;
+    if ((status == 401 || status == 403) && !_authExpiredNotified) {
+      _authExpiredNotified = true;
+      onAuthExpired?.call();
+    }
+    handler.next(error);
   }
 
   /// Fetches and caches the per-session CSRF token. No-op when unauthenticated.
@@ -140,8 +156,8 @@ class ApiClient {
     };
     try {
       final response = await _dio.post<dynamic>('/api/login', data: body);
-      _sessionCookie = parseSessionCookie(response.headers['set-cookie']);
-      _csrfToken = null;
+      // A successful login starts a new session, so the expiry hook is re-armed.
+      applySession(parseSessionCookie(response.headers['set-cookie']));
       if (_sessionCookie != null) {
         await ensureCsrfToken();
       }

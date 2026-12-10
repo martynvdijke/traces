@@ -26,6 +26,7 @@ class AuthState {
     this.demoPassword = '',
     this.setupRequired = false,
     this.connecting = false,
+    this.reconnecting = false,
   });
 
   final AuthStatus status;
@@ -49,7 +50,14 @@ class AuthState {
   /// splash instead of the login form).
   final bool connecting;
 
+  /// True when a persisted session was restored while the server could not be
+  /// reached (for example an offline launch). The app stays authenticated and
+  /// retries the session probe in the background.
+  final bool reconnecting;
+
   bool get isBusy => status == AuthStatus.loading;
+
+  bool get isAuthenticated => status == AuthStatus.authenticated;
 
   bool get hasError => error != null && error!.isNotEmpty;
 
@@ -68,6 +76,7 @@ class AuthState {
     String? demoPassword,
     bool? setupRequired,
     bool? connecting,
+    bool? reconnecting,
   }) =>
       AuthState(
         status: status ?? this.status,
@@ -80,5 +89,6 @@ class AuthState {
         demoPassword: demoPassword ?? this.demoPassword,
         setupRequired: setupRequired ?? this.setupRequired,
         connecting: connecting ?? this.connecting,
+        reconnecting: reconnecting ?? this.reconnecting,
       );
 }

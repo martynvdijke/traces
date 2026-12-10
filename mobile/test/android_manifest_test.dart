@@ -11,8 +11,16 @@ void main() {
     expect(manifest, contains('android.permission.INTERNET'));
   });
 
-  test('manifest permits self-hosted cleartext HTTP', () {
-    expect(manifest, contains('android:usesCleartextTraffic="true"'));
+  test('release manifest blocks cleartext, debug permits local HTTP', () {
+    expect(
+      manifest,
+      isNot(contains('android:usesCleartextTraffic="true"')),
+      reason: 'the session cookie must never travel over cleartext in release',
+    );
+    final debugManifest = File(
+      'android/app/src/debug/AndroidManifest.xml',
+    ).readAsStringSync();
+    expect(debugManifest, contains('android:usesCleartextTraffic="true"'));
   });
 
   test('manifest allows push notifications and names the tray channel', () {
