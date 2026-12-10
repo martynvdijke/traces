@@ -1,3 +1,10 @@
+## [2.9.4](https://github.com/martynvdijke/traces/compare/v2.9.3...v2.9.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **auth:** keep login across restarts and offline starts ([2c1c7de](https://github.com/martynvdijke/traces/commit/2c1c7def7f63706e3aedea96f41219c0c6893b79))
+
 ## [2.9.3](https://github.com/martynvdijke/traces/compare/v2.9.2...v2.9.3) (2026-12-10)
 
 
