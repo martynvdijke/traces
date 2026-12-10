@@ -1,3 +1,10 @@
+## [2.9.3](https://github.com/martynvdijke/traces/compare/v2.9.2...v2.9.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#152](https://github.com/martynvdijke/traces/issues/152)) ([d07219f](https://github.com/martynvdijke/traces/commit/d07219fe22eb5c5788b784548d2c6c5926f70abe))
+
 ## [2.9.2](https://github.com/martynvdijke/traces/compare/v2.9.1...v2.9.2) (2026-12-08)
 
 ## [2.9.1](https://github.com/martynvdijke/traces/compare/v2.9.0...v2.9.1) (2026-12-08)
