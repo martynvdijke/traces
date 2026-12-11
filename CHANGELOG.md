@@ -1,3 +1,10 @@
+## [2.9.6](https://github.com/martynvdijke/traces/compare/v2.9.5...v2.9.6) (2026-12-11)
+
+
+### Bug Fixes
+
+* **play-store:** fail the release when the Play upload fails ([c89da87](https://github.com/martynvdijke/traces/commit/c89da874e9a50339437115ebf4dc97486cc8a2cb))
+
 ## [2.9.5](https://github.com/martynvdijke/traces/compare/v2.9.4...v2.9.5) (2026-12-11)
 
 ## [2.9.4](https://github.com/martynvdijke/traces/compare/v2.9.3...v2.9.4) (2026-12-10)
