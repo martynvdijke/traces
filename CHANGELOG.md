@@ -1,3 +1,10 @@
+## [2.9.7](https://github.com/martynvdijke/traces/compare/v2.9.6...v2.9.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* **play-store:** use the tracks input and publish to the closed testing track ([1b50883](https://github.com/martynvdijke/traces/commit/1b508833040c40ff5b11c45a1164196d68e404a5))
+
 ## [2.9.6](https://github.com/martynvdijke/traces/compare/v2.9.5...v2.9.6) (2026-12-11)
 
 
