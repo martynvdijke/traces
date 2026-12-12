@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/api/api_exception.dart';
 import '../../notifications/push_providers.dart';
 import '../../state/providers.dart';
+import '../../widgets/app_version_label.dart';
 import '../../widgets/traces_logo.dart';
 import 'legal_screen.dart';
 
@@ -305,6 +306,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 subtitle: Text('Self-hosted memory log'),
               ),
             ],
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 24, 4, 0),
+            child: AppVersionLabel(),
           ),
         ],
       ),
