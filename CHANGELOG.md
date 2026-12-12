@@ -1,3 +1,10 @@
+# [2.10.0](https://github.com/martynvdijke/traces/compare/v2.9.8...v2.10.0) (2026-12-12)
+
+
+### Features
+
+* **app:** show the app version in settings ([0d171fd](https://github.com/martynvdijke/traces/commit/0d171fd3edfb3a51e397b29d8eddbb08235666a7))
+
 ## [2.9.8](https://github.com/martynvdijke/traces/compare/v2.9.7...v2.9.8) (2026-12-12)
 
 
