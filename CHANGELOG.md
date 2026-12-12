@@ -1,3 +1,10 @@
+## [2.9.8](https://github.com/martynvdijke/traces/compare/v2.9.7...v2.9.8) (2026-12-12)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/mattn/go-sqlite3 to v1.14.54 ([#154](https://github.com/martynvdijke/traces/issues/154)) ([6534acd](https://github.com/martynvdijke/traces/commit/6534acd030740ef155e4046a7387979b5912cc3c))
+
 ## [2.9.7](https://github.com/martynvdijke/traces/compare/v2.9.6...v2.9.7) (2026-12-11)
 
 
