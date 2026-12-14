@@ -1,3 +1,10 @@
+## [2.10.2](https://github.com/martynvdijke/traces/compare/v2.10.1...v2.10.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **trmnl:** overflow list, layout wrappers, X sizes and title logo ([b99e51d](https://github.com/martynvdijke/traces/commit/b99e51da707fd35c98bb8c1c8579a2f7075257a7))
+
 ## [2.10.1](https://github.com/martynvdijke/traces/compare/v2.10.0...v2.10.1) (2026-12-14)
 
 # [2.10.0](https://github.com/martynvdijke/traces/compare/v2.9.8...v2.10.0) (2026-12-12)
