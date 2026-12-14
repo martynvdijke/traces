@@ -1,3 +1,10 @@
+## [2.10.3](https://github.com/martynvdijke/traces/compare/v2.10.2...v2.10.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **trmnl:** overflow event lists / portrait user grid ([309f39f](https://github.com/martynvdijke/traces/commit/309f39fd4395351a0d7a60a96b7b95e49f97ead7))
+
 ## [2.10.2](https://github.com/martynvdijke/traces/compare/v2.10.1...v2.10.2) (2026-12-14)
 
 
