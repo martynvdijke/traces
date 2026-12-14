@@ -1,4 +1,4 @@
-<div class="layout layout--col layout--stretch gap--xsmall">
+<div class="layout layout--col gap--xsmall">
   {% if events.size == 0 %}
     <div class="item">
       <div class="content">
@@ -13,16 +13,18 @@
       </div>
     </div>
     <div class="divider--h"></div>
-    {% for event in events %}
-      {% if forloop.index <= 4 %}
-        <div class="item">
-          <div class="content">
-            <span class="value value--xxsmall lg:value--small">{% if event.is_favorite %}★ {% endif %}{{ event.title }}</span>
-            <span class="label label--small lg:label--base">{{ event.year }}{% if event.person_name != blank %} · {{ event.person_name }}{% endif %}</span>
+    <div class="columns grow h--min-0 w--full" data-overflow-max-cols="1" data-overflow-counter="true">
+      <div class="column">
+        {% for event in events %}
+          <div class="item">
+            <div class="content">
+              <span class="value value--xxsmall lg:value--small">{% if event.is_favorite %}★ {% endif %}{{ event.title }}</span>
+              <span class="label label--small lg:label--base">{{ event.year }}{% if event.person_name != blank %} · {{ event.person_name }}{% endif %}</span>
+            </div>
           </div>
-        </div>
-      {% endif %}
-    {% endfor %}
+        {% endfor %}
+      </div>
+    </div>
     {% if stats.media.size > 0 %}
       <div class="divider--h"></div>
       <div class="item">

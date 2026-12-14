@@ -1,7 +1,7 @@
 <div class="layout">
-  <div class="columns">
-    <div class="column">
-      <div class="flex flex--col flex--left gap--xsmall w--full">
+  <div class="columns h--full">
+    <div class="column h--full">
+      <div class="flex flex--col flex--left gap--xsmall w--full h--full">
         {% if events.size == 0 %}
           <div class="item">
             <div class="content">
@@ -16,22 +16,24 @@
             </div>
           </div>
           <div class="divider--h"></div>
-          {% for event in events %}
-            {% if forloop.index <= 4 %}
-              <div class="item">
-                <div class="content">
-                  <span class="value value--xxsmall lg:value--small">{% if event.is_favorite %}★ {% endif %}{{ event.title }}</span>
-                  <span class="label label--small lg:label--base">{{ event.year }}{% if event.location != blank %} · {{ event.location }}{% endif %}</span>
+          <div class="columns grow h--min-0 w--full" data-overflow-max-cols="1" data-overflow-counter="true">
+            <div class="column">
+              {% for event in events %}
+                <div class="item">
+                  <div class="content">
+                    <span class="value value--xxsmall lg:value--small">{% if event.is_favorite %}★ {% endif %}{{ event.title }}</span>
+                    <span class="label label--small lg:label--base">{{ event.year }}{% if event.location != blank %} · {{ event.location }}{% endif %}</span>
+                  </div>
                 </div>
-              </div>
-            {% endif %}
-          {% endfor %}
+              {% endfor %}
+            </div>
+          </div>
         {% endif %}
       </div>
     </div>
 
-    <div class="column">
-      <div class="flex flex--col flex--left gap--xsmall w--full">
+    <div class="column h--full">
+      <div class="flex flex--col flex--left gap--xsmall w--full h--full">
         {% if stats.media.size > 0 %}
           <div class="item">
             <div class="content">
