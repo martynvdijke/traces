@@ -1,3 +1,10 @@
+# [2.11.0](https://github.com/martynvdijke/traces/compare/v2.10.4...v2.11.0) (2026-12-15)
+
+
+### Features
+
+* **ui:** add export control, tag suggestions and accessible memories ([adea258](https://github.com/martynvdijke/traces/commit/adea258a413d3eb9572f486f1b4eceea5ed80a40))
+
 ## [2.10.4](https://github.com/martynvdijke/traces/compare/v2.10.3...v2.10.4) (2026-12-14)
 
 
