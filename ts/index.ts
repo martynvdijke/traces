@@ -135,7 +135,76 @@ function setViewedYearOnly(year: number): void {
     else b.removeAttribute('aria-current');
   });
   const icsLink = document.getElementById('ics-download') as HTMLAnchorElement;
-  if (icsLink) icsLink.href = '/api/events/ics?year=' + year;
+  if (icsLink) {
+    icsLink.href = '/api/events/ics?year=' + year;
+    icsLink.setAttribute('download', 'traces-' + year + '.ics');
+  }
+}
+
+function showToast(message: string, opts: { kind?: 'error' | 'success' | 'info'; retry?: () => void } = {}): void {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+  const kind = opts.kind || 'info';
+  const toast = document.createElement('div');
+  toast.className = 'app-toast app-toast-' + kind;
+  toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+
+  const icon = document.createElement('i');
+  icon.className = kind === 'error'
+    ? 'fa-solid fa-triangle-exclamation'
+    : kind === 'success'
+      ? 'fa-solid fa-circle-check'
+      : 'fa-solid fa-circle-info';
+  icon.setAttribute('aria-hidden', 'true');
+
+  const msg = document.createElement('span');
+  msg.className = 'app-toast-msg';
+  msg.textContent = message;
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'app-toast-close';
+  closeBtn.setAttribute('aria-label', 'Dismiss notification');
+  closeBtn.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+  closeBtn.addEventListener('click', () => toast.remove());
+
+  toast.appendChild(icon);
+  toast.appendChild(msg);
+
+  if (opts.retry) {
+    const retryBtn = document.createElement('button');
+    retryBtn.type = 'button';
+    retryBtn.className = 'btn btn-sm btn-outline-light app-toast-retry';
+    retryBtn.textContent = 'Retry';
+    retryBtn.addEventListener('click', () => {
+      toast.remove();
+      opts.retry?.();
+    });
+    toast.appendChild(retryBtn);
+  }
+  toast.appendChild(closeBtn);
+  container.appendChild(toast);
+
+  if (kind !== 'error' || !opts.retry) {
+    window.setTimeout(() => toast.remove(), kind === 'error' ? 8000 : 4500);
+  }
+}
+
+function syncFavButton(card: HTMLElement, isFav: boolean): void {
+  const btn = card.querySelector('.story-fav-btn') as HTMLButtonElement | null;
+  const star = btn ? btn.querySelector('.story-fav') : card.querySelector('.story-fav');
+  if (star) {
+    star.classList.toggle('fa-solid', isFav);
+    star.classList.toggle('fa-regular', !isFav);
+  }
+  const label = isFav ? 'Remove from favorites' : 'Add to favorites';
+  if (btn) {
+    btn.setAttribute('aria-pressed', isFav ? 'true' : 'false');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', isFav ? 'Unfavorite' : 'Favorite');
+  } else if (star) {
+    star.setAttribute('title', isFav ? 'Unfavorite' : 'Favorite');
+  }
 }
 
 function scrollToYear(year: number): void {
@@ -396,6 +465,7 @@ function updateStats(): void {
 }
 
 let selectedFilterTags: string[] = [];
+let tagSuggestions: string[] = [];
 let filterLocationTimeout: any = null;
 let showFavoritesOnly: boolean = false;
 let selectedCollectionId: string = '';
@@ -464,14 +534,21 @@ function applyAdvancedFilters(): void {
 
   if (collectionId) {
     fetch('/api/collections/' + collectionId + '/events')
-      .then(r => r.json())
+      .then(r => {
+        if (!r.ok) throw new Error('Collection request failed');
+        return r.json();
+      })
       .then((data: any[]) => {
-        if (Array.isArray(data)) apply(data);
-        else if (statusEl) statusEl.textContent = 'Filter error';
+        if (!Array.isArray(data)) throw new Error('Unexpected collection response');
+        apply(data);
       })
       .catch(() => {
         const status = document.getElementById('filter-status');
-        if (status) status.textContent = 'Filter error';
+        if (status) status.textContent = 'Could not load collection';
+        showToast('Could not load that collection. Please try again.', {
+          kind: 'error',
+          retry: () => applyAdvancedFilters()
+        });
       });
     return;
   }
@@ -522,12 +599,61 @@ function clearAllFilters(): void {
 }
 
 function addFilterTag(tag: string): void {
-  if (!selectedFilterTags.includes(tag)) {
-    selectedFilterTags.push(tag);
+  const clean = tag.trim();
+  if (!clean) return;
+  if (!selectedFilterTags.some(t => t.toLowerCase() === clean.toLowerCase())) {
+    selectedFilterTags.push(clean);
     renderSelectedFilterTags();
     applyAdvancedFilters();
   }
   (document.getElementById('filter-tag-input') as HTMLInputElement).value = '';
+}
+
+function addFilterTagFromInput(): void {
+  const inputEl = document.getElementById('filter-tag-input') as HTMLInputElement | null;
+  const raw = inputEl?.value?.trim() || '';
+  if (!raw) return;
+  addFilterTag(raw);
+  inputEl?.focus();
+}
+
+function filterTagKeydown(e: KeyboardEvent): void {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    addFilterTagFromInput();
+  }
+}
+
+async function loadTagSuggestions(): Promise<void> {
+  let names: string[] = [];
+  try {
+    const res = await fetch('/api/tags');
+    if (!res.ok) throw new Error('Tag request failed');
+    const data = await res.json();
+    if (Array.isArray(data)) {
+      names = data
+        .map((t: any) => (typeof t === 'string' ? t : t?.name))
+        .filter((t: any): t is string => typeof t === 'string' && t.trim().length > 0);
+    }
+  } catch (_) {
+    names = [];
+  }
+  if (!names.length) {
+    const seen = new Set<string>();
+    allEvents.forEach(e => {
+      (e.tags || '').split(',').map(t => t.trim()).filter(Boolean).forEach(t => seen.add(t));
+    });
+    names = Array.from(seen);
+  }
+  tagSuggestions = Array.from(new Set(names)).sort((a, b) => a.localeCompare(b));
+  const dl = document.getElementById('filter-tag-suggestions');
+  if (!dl) return;
+  dl.innerHTML = '';
+  tagSuggestions.forEach(name => {
+    const opt = document.createElement('option');
+    opt.value = name;
+    dl.appendChild(opt);
+  });
 }
 
 function removeFilterTag(tag: string): void {
@@ -801,14 +927,7 @@ async function toggleFav(id: number): Promise<void> {
   if (evIdx >= 0) events[evIdx].is_favorite = nextVal;
   // optimistic DOM patch
   const card = document.getElementById('event-' + id);
-  if (card) {
-    const star = card.querySelector('.story-fav');
-    if (star) {
-      star.classList.toggle('fa-solid', nextVal);
-      star.classList.toggle('fa-regular', !nextVal);
-      star.setAttribute('title', nextVal ? 'Unfavorite' : 'Favorite');
-    }
-  }
+  if (card) syncFavButton(card, nextVal);
   try {
     const csrf = await ensureCSRF();
     const res = await fetch('/api/events/favorite', {
@@ -820,14 +939,11 @@ async function toggleFav(id: number): Promise<void> {
   } catch (_e) {
     if (allIdx >= 0 && prevAll !== undefined) allEvents[allIdx].is_favorite = prevAll;
     if (evIdx >= 0 && prevEv !== undefined) events[evIdx].is_favorite = prevEv;
-    if (card) {
-      const star = card.querySelector('.story-fav');
-      if (star) {
-        star.classList.toggle('fa-solid', !!prevAll);
-        star.classList.toggle('fa-regular', !prevAll);
-        star.setAttribute('title', prevAll ? 'Unfavorite' : 'Favorite');
-      }
-    }
+    if (card) syncFavButton(card, !!prevAll);
+    showToast('Could not update favorite. Please try again.', {
+      kind: 'error',
+      retry: () => { void toggleFav(id); }
+    });
   }
 }
 
@@ -866,8 +982,10 @@ async function filterByCollection(): Promise<void> {
   }
   try {
     const res = await fetch('/api/collections/' + selectedCollectionId + '/events');
-    events = await res.json();
-    if (!Array.isArray(events)) events = [];
+    if (!res.ok) throw new Error('Collection request failed');
+    const data = await res.json();
+    if (!Array.isArray(data)) throw new Error('Unexpected collection response');
+    events = data;
     if (showFavoritesOnly) {
       events = events.filter(e => e.is_favorite);
     }
@@ -875,7 +993,15 @@ async function filterByCollection(): Promise<void> {
     renderStory();
     renderCalendar();
     updateStats();
-  } catch (e) { console.error('Filter by collection failed', e); }
+  } catch (e) {
+    console.error('Filter by collection failed', e);
+    const status = document.getElementById('filter-status');
+    if (status) status.textContent = 'Could not load collection';
+    showToast('Could not load that collection. Please try again.', {
+      kind: 'error',
+      retry: () => { void filterByCollection(); }
+    });
+  }
 }
 
 async function loadData(): Promise<void> {
@@ -1083,6 +1209,14 @@ function renderStory(): void {
   updateLoadMoreVisibility();
 }
 
+function storyCardKeydown(e: KeyboardEvent, id: number): void {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    showMedia(id);
+  }
+}
+
 function storyCardHtml(e: TimelineEvent): string {
   const hasMedia = !!e.media_url;
   const hasGeo = !!(e.latitude && e.longitude && (e.latitude !== 0 || e.longitude !== 0));
@@ -1115,7 +1249,7 @@ function storyCardHtml(e: TimelineEvent): string {
   }
 
   const recurringBadge = e.recurring ? `<span class="badge bg-info ms-1"><i class="fa-solid fa-rotate"></i> ${e.recurring}</span>` : '';
-  const favStar = `<i class="${e.is_favorite ? 'fa-solid' : 'fa-regular'} fa-star text-warning story-fav" onclick="event.stopPropagation();toggleFav(${e.id})" title="${e.is_favorite ? 'Unfavorite' : 'Favorite'}"></i>`;
+  const favStar = `<button type="button" class="story-fav-btn" aria-pressed="${e.is_favorite ? 'true' : 'false'}" aria-label="${e.is_favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${e.is_favorite ? 'Unfavorite' : 'Favorite'}" onclick="event.stopPropagation();toggleFav(${e.id})"><i class="${e.is_favorite ? 'fa-solid' : 'fa-regular'} fa-star text-warning story-fav" aria-hidden="true"></i></button>`;
 
   let mediaHtml = '';
   if (hasMedia) {
@@ -1157,7 +1291,7 @@ function storyCardHtml(e: TimelineEvent): string {
   const geoClass = hasGeo ? ' story-geo' : '';
 
   return `
-    <article class="story-card ${cardClass}${geoClass}" id="event-${e.id}" onclick="${hasMedia ? 'showMedia(' + e.id + ')' : ''}">
+    <article class="story-card ${cardClass}${geoClass}" id="event-${e.id}"${hasMedia ? ` role="button" tabindex="0" aria-label="Open ${escapeHtml(e.title)}" onclick="showMedia(${e.id})" onkeydown="storyCardKeydown(event, ${e.id})"` : ''}>
       ${mediaHtml}
       <div class="story-body">
         <div class="d-flex justify-content-between align-items-start gap-2">
@@ -1829,9 +1963,24 @@ let lightboxOpen = false;
 let lightboxKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 let lightboxTouchHandler: ((e: TouchEvent) => void) | null = null;
 
+let memoryEvents: TimelineEvent[] = [];
+
+function findEventById(id: number): TimelineEvent | undefined {
+  return events.find(e => e.id === id)
+    || allEvents.find(e => e.id === id)
+    || memoryEvents.find(e => e.id === id);
+}
+
 function showMedia(id: number): void {
   lightboxEvents = Array.isArray(events) ? events.filter(e => e.media_url) : [];
   lightboxIndex = lightboxEvents.findIndex(e => e.id === id);
+  if (lightboxIndex === -1) {
+    const fallback = findEventById(id);
+    if (fallback && fallback.media_url) {
+      lightboxEvents = [fallback];
+      lightboxIndex = 0;
+    }
+  }
   if (lightboxIndex === -1) return;
   lightboxZoomed = false;
   renderLightbox();
@@ -2086,17 +2235,92 @@ function showCalendarDay(dateStr: string): void {
   section.style.display = 'block';
 }
 
+function memorySummary(desc: any): string {
+  if (!desc) return '';
+  const text = String(desc)
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[#>*_`~\-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 140 ? text.slice(0, 137).trimEnd() + '…' : text;
+}
+
+function memoryCardHtml(m: any): string {
+  const thumb = m.thumbnail || (m.media_type === 'image' ? m.media_url : '');
+  const mediaIcon = m.media_url
+    ? '<i class="' + getMediaIcon(m.media_type) + ' ms-1" aria-hidden="true"></i>'
+    : '';
+  const thumbHtml = thumb
+    ? '<img class="memories-thumb" src="' + escapeHtml(thumb) + '" alt="" loading="lazy">'
+    : '<span class="memories-thumb memories-thumb-empty" aria-hidden="true"><i class="' + getMediaIcon(m.media_type) + '"></i></span>';
+  const summary = memorySummary(m.description);
+  const location = m.location
+    ? ' <span class="memories-location"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>' + escapeHtml(m.location) + '</span>'
+    : '';
+  return '<div class="memories-item memories-card" role="button" tabindex="0" onclick="openMemory(' + m.id + ')" onkeydown="memoryKeydown(event, ' + m.id + ')" aria-label="Open memory: ' + escapeHtml(m.title) + '">'
+    + thumbHtml
+    + '<div class="memories-body">'
+    + '<div class="fw-bold">' + escapeHtml(m.title) + mediaIcon + '</div>'
+    + (summary ? '<div class="memories-summary small">' + escapeHtml(summary) + '</div>' : '')
+    + '<div class="small text-muted">' + m.years_ago + ' year' + (m.years_ago > 1 ? 's' : '') + ' ago &middot; ' + escapeHtml(m.date) + location + '</div>'
+    + '</div></div>';
+}
+
+function memoryKeydown(e: KeyboardEvent, id: number): void {
+  if (e.target !== e.currentTarget) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openMemory(id);
+  }
+}
+
+function jumpToTimelineEvent(id: number): void {
+  let card = document.getElementById('event-' + id);
+  if (!card) {
+    let idx = filteredEvents().findIndex(e => e.id === id);
+    if (idx < 0) {
+      clearAllFilters();
+      idx = filteredEvents().findIndex(e => e.id === id);
+    }
+    if (idx >= 0) {
+      storyChunk = Math.max(1, Math.ceil((idx + 1) / storyChunkSize));
+      renderStory();
+      card = document.getElementById('event-' + id);
+    }
+  }
+  if (!card) {
+    showToast('Could not find this moment in the timeline.', { kind: 'info' });
+    return;
+  }
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (card instanceof HTMLElement) card.focus({ preventScroll: true });
+  card.classList.add('story-card-flash');
+  window.setTimeout(() => card?.classList.remove('story-card-flash'), 1600);
+}
+
+function openMemory(id: number): void {
+  const ev = findEventById(id);
+  if (ev && ev.media_url) {
+    showMedia(id);
+    if (lightboxOpen) return;
+  }
+  jumpToTimelineEvent(id);
+}
+
 async function loadMemories(): Promise<void> {
   try {
     const res = await fetch('/api/memories');
+    if (!res.ok) return;
     const memories = await res.json();
     const section = document.getElementById('memories-section');
     if (!section) return;
-    if (!memories || !memories.length) { section.style.display = 'none'; return; }
+    if (!Array.isArray(memories) || !memories.length) { section.style.display = 'none'; return; }
+    memoryEvents = memories as TimelineEvent[];
     memories.sort((a: any, b: any) => a.years_ago - b.years_ago);
     section.style.display = 'block';
     section.innerHTML = '<h5 class="mb-3"><i class="fa-solid fa-clock-rotate-left me-2 text-primary"></i>On This Day</h5>'
-      + memories.map((m: any) => '<div class="memories-item"><div class="fw-bold">' + escapeHtml(m.title) + '</div><div class="small text-muted">' + m.years_ago + ' year' + (m.years_ago > 1 ? 's' : '') + ' ago &middot; ' + m.date + '</div></div>').join('');
+      + memories.map((m: any) => memoryCardHtml(m)).join('');
   } catch (_) { }
 }
 
@@ -2148,6 +2372,7 @@ function initApp(): void {
   restoreFiltersFromURL();
 
   loadData();
+  loadTagSuggestions();
   loadMemories();
   renderCalendarView();
   loadPersonsForFilter();
@@ -2231,6 +2456,11 @@ document.addEventListener('DOMContentLoaded', initApp);
 (window as any).addFilterTag = addFilterTag;
 (window as any).removeFilterTag = removeFilterTag;
 (window as any).filterTagInput = filterTagInput;
+(window as any).filterTagKeydown = filterTagKeydown;
+(window as any).addFilterTagFromInput = addFilterTagFromInput;
+(window as any).storyCardKeydown = storyCardKeydown;
+(window as any).openMemory = openMemory;
+(window as any).memoryKeydown = memoryKeydown;
 (window as any).filterLocationDebounce = filterLocationDebounce;
 (window as any).loadStatsDist = loadStatsDist;
 (window as any).globalSearchInput = globalSearchInput;

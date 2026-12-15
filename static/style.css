@@ -756,6 +756,54 @@ footer::before {
     margin-bottom: 0;
 }
 
+.memories-card {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    cursor: pointer;
+    width: 100%;
+    text-align: left;
+}
+
+.memories-card:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.memories-thumb {
+    width: 76px;
+    height: 56px;
+    object-fit: cover;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+
+.memories-thumb-empty {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg-card);
+    color: var(--primary);
+    border: 1px solid var(--border);
+}
+
+.memories-body {
+    min-width: 0;
+}
+
+.memories-summary {
+    color: var(--text-muted);
+    margin: .15rem 0;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+.memories-location {
+    white-space: nowrap;
+}
+
 /* Main tabs */
 .main-tabs {
     border-bottom: 2px solid var(--border);
@@ -1422,6 +1470,36 @@ footer::before {
 }
 .story-toolbar .btn-primary { background: #fff; color: var(--primary); border-color: #fff; font-weight: 750; }
 .story-toolbar .btn-primary:hover { background: #FDF6EC; }
+.story-export-btn { flex-shrink: 0; white-space: nowrap; }
+
+/* ── App toasts (error feedback with retry) ── */
+#toast-container { z-index: 1090; max-width: min(420px, calc(100vw - 1.5rem)); display: flex; flex-direction: column; gap: .5rem; }
+.app-toast {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    padding: .65rem .8rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-lg);
+    font-size: var(--text-sm);
+}
+.app-toast-error { border-left: 4px solid #B5452B; }
+.app-toast-success { border-left: 4px solid #2F855A; }
+.app-toast-info { border-left: 4px solid var(--primary); }
+.app-toast-msg { flex: 1 1 auto; min-width: 0; }
+.app-toast-retry { flex-shrink: 0; white-space: nowrap; }
+.app-toast-close {
+    flex-shrink: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    padding: .15rem .3rem;
+    line-height: 1;
+}
+.app-toast-close:hover { color: var(--text); }
 
 /* Month pills sit on the hero too */
 .story-toolbar .month-filter .btn-outline-dark {
@@ -1711,6 +1789,23 @@ footer::before {
     transition: transform .15s ease;
 }
 .story-fav:hover { transform: scale(1.2); }
+.story-fav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    line-height: 1;
+    flex-shrink: 0;
+}
+.story-fav-btn:hover { background: var(--primary-glow); }
+.story-fav-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.story-card[role="button"]:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
 .story-title {
     font-size: var(--text-lg);
     font-weight: 750;

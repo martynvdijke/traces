@@ -109,6 +109,7 @@
                 <div class="toolbar-scroll" id="year-buttons-wrap" role="toolbar" aria-label="Year navigation" tabindex="0">
                     <div class="d-flex gap-2 align-items-center flex-nowrap" id="year-buttons"></div>
                 </div>
+                <a id="ics-download" class="btn btn-sm btn-outline-primary story-export-btn" href="/api/events/ics?year=2026" download title="Export this year's events as a calendar file" aria-label="Export calendar (.ics)"><i class="fa-regular fa-calendar-plus me-1" aria-hidden="true"></i>Export .ics</a>
             </div>
             <div class="story-toolbar-row story-toolbar-row--scroll mt-3">
                 <div class="toolbar-scroll month-scroll" role="toolbar" aria-label="Month filter" tabindex="0">
@@ -129,10 +130,6 @@
                     </div>
                 </div>
             </div>
-            <!-- kept for JS compat but hidden from toolbar layout -->
-            <div class="d-none">
-                <a id="ics-download" href="/api/events/ics?year=2026" download hidden></a>
-            </div>
         </section>
 
         <section class="advanced-filters mb-4" id="advanced-filters" style="display:none" aria-label="Advanced filters">
@@ -142,7 +139,11 @@
                         <div class="col-md-3">
                             <label for="filter-tag-input" class="form-label small fw-bold">Tags</label>
                             <div class="filter-tags" id="filter-tags-container">
-                                <input type="text" class="form-control form-control-sm" id="filter-tag-input" placeholder="Type tag..." oninput="filterTagInput()" autocomplete="off" aria-label="Filter by tags">
+                                <div class="input-group input-group-sm">
+                                    <input type="text" class="form-control form-control-sm" id="filter-tag-input" placeholder="Type or pick a tag..." oninput="filterTagInput()" onkeydown="filterTagKeydown(event)" list="filter-tag-suggestions" autocomplete="off" aria-label="Filter by tags">
+                                    <button type="button" class="btn btn-outline-secondary" id="filter-tag-add" onclick="addFilterTagFromInput()">Add</button>
+                                </div>
+                                <datalist id="filter-tag-suggestions"></datalist>
                                 <div class="selected-filter-tags mt-1" id="selected-filter-tags"></div>
                             </div>
                         </div>
@@ -358,6 +359,8 @@
             <div id="lightbox-desc"></div>
         </div>
     </div>
+
+    <div id="toast-container" class="toast-container position-fixed bottom-0 end-0 p-3" aria-live="assertive" aria-atomic="true"></div>
 
     <footer class="py-5 mt-5">
         <div class="container text-center">
