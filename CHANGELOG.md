@@ -1,3 +1,10 @@
+## [2.11.2](https://github.com/martynvdijke/traces/compare/v2.11.1...v2.11.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **auth:** persist sessions for 90 days and use browser OIDC on Android ([bc614d1](https://github.com/martynvdijke/traces/commit/bc614d14de37c792f8c5ec82697f1b205d21d868))
+
 ## [2.11.1](https://github.com/martynvdijke/traces/compare/v2.11.0...v2.11.1) (2026-12-16)
 
 
