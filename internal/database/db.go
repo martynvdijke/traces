@@ -696,6 +696,16 @@ func RunMigration(db *sql.DB, fromVersion int) error {
 			created_at TEXT DEFAULT CURRENT_TIMESTAMP,
 			last_seen TEXT DEFAULT CURRENT_TIMESTAMP
 		)`)
+	case 28:
+		// One-time OIDC handoff codes for the mobile Custom Tab flow.
+		migExec(`CREATE TABLE IF NOT EXISTS mobile_auth_codes (
+			code_hash TEXT PRIMARY KEY,
+			user_id INTEGER NOT NULL,
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL,
+			used_at INTEGER
+		)`)
+		migExec(`CREATE INDEX IF NOT EXISTS idx_mobile_auth_codes_expires_at ON mobile_auth_codes(expires_at)`)
 	}
 	return migErr
 }

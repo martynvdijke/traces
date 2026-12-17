@@ -27,7 +27,7 @@ String? parseSessionCookie(List<String>? headers) =>
     parseSetCookie(headers, 'session');
 
 /// Extracts cookie [name] from a raw `Cookie:` request header value
-/// (`a=b; session=xyz`). Used to read the session captured by the OIDC WebView.
+/// (`a=b; session=xyz`).
 String? parseCookieHeader(String? header, String name) {
   if (header == null || header.isEmpty) return null;
   for (final part in header.split(';')) {
@@ -57,7 +57,7 @@ class LoginOutcome {
 /// - translate [DioException] into [ApiException]
 ///
 /// Cookies are managed manually rather than via a cookie jar so the session can
-/// be persisted in secure storage and shared with the OIDC WebView flow.
+/// be persisted in secure storage and restored across app launches.
 class ApiClient {
   ApiClient({String baseUrl = '', Dio? dio}) : _dio = dio ?? Dio() {
     _dio.options
@@ -162,6 +162,26 @@ class ApiClient {
         await ensureCsrfToken();
       }
       return LoginOutcome(sessionCookie: _sessionCookie);
+    } on DioException catch (error) {
+      throw ApiException.fromDio(error);
+    }
+  }
+
+  /// Redeems the one-time code returned by the OIDC Custom Tab callback for a
+  /// normal session cookie value. Throws [ApiException] when the server rejects
+  /// the code (expired, already used, or unknown).
+  Future<String?> exchangeMobileCode(String code) async {
+    try {
+      final response = await _dio.post<dynamic>(
+        '/api/auth/mobile/exchange',
+        data: {'code': code},
+      );
+      final data = response.data;
+      if (data is Map && data['session'] is String) {
+        final session = (data['session'] as String).trim();
+        if (session.isNotEmpty) return session;
+      }
+      return parseSessionCookie(response.headers['set-cookie']);
     } on DioException catch (error) {
       throw ApiException.fromDio(error);
     }

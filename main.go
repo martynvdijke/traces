@@ -286,6 +286,7 @@ func main() {
 		api.GET("/auth/oidc/login", authSvc.HandleOIDCLogin)
 		api.GET("/auth/oidc/callback", authSvc.HandleOIDCCallback)
 		api.GET("/auth/oidc/logout", authSvc.HandleOIDCLogout)
+		api.POST("/auth/mobile/exchange", authSvc.HandleMobileAuthExchange)
 		api.GET("/public", eventsSvc.GetPublicEvents)
 		api.GET("/share", eventsSvc.GetShareLink)
 		api.GET("/config", webSvc.PublicConfig)

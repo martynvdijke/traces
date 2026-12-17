@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 
 import '../config.dart';
 import '../data/api/api_client.dart';
@@ -11,13 +13,36 @@ import '../data/storage/app_storage.dart';
 import 'auth_state.dart';
 import 'storage_providers.dart';
 
+/// Opens the system browser (Android Custom Tab) for the OIDC handshake.
+/// Kept behind a provider so widget tests can drive the callback without a
+/// platform browser.
+typedef OidcBrowserAuthenticator = Future<String> Function({
+  required String url,
+  required String callbackUrlScheme,
+});
+
+final oidcBrowserAuthenticatorProvider = Provider<OidcBrowserAuthenticator>(
+  (ref) =>
+      ({required String url, required String callbackUrlScheme}) =>
+          FlutterWebAuth2.authenticate(
+            url: url,
+            callbackUrlScheme: callbackUrlScheme,
+          ),
+);
+
 /// Owns the [_client], the persisted server URL, and the `session` cookie.
 ///
 /// The server authenticates exclusively with an HttpOnly `session` cookie, so
 /// the cookie is captured from the login response and persisted in secure
 /// storage (there is no bearer token to store).
 class AuthController extends Notifier<AuthState> {
-  final ApiClient client = ApiClient();
+  AuthController({ApiClient? apiClient}) : client = apiClient ?? ApiClient();
+
+  final ApiClient client;
+
+  /// Custom URL scheme registered in AndroidManifest.xml for OIDC callbacks.
+  static const String oidcCallbackScheme = 'traces';
+  static const String oidcCallbackHost = 'auth';
 
   late final AppStorage _storage;
   bool _restoreStarted = false;
@@ -47,8 +72,11 @@ class AuthController extends Notifier<AuthState> {
     return const AuthState(status: AuthStatus.loading);
   }
 
-  /// Human-readable OIDC entry point for the in-app WebView.
-  String get oidcLoginUrl => '${state.serverUrl}/api/auth/oidc/login';
+  /// OIDC entry point for the system-browser/Custom Tab flow.
+  String get oidcLoginUrl {
+    final base = state.serverUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    return '$base/api/auth/oidc/login?mobile=1';
+  }
 
   Future<void> _restore() async {
     final url = await _storage.readServerUrl();
@@ -301,11 +329,107 @@ class AuthController extends Notifier<AuthState> {
     }
   }
 
-  /// Completes sign-in with a `session` cookie captured from the OIDC WebView.
-  ///
-  /// The cookie is persisted before the CSRF handshake so a transient failure
-  /// does not throw away a valid session; the error is surfaced and the user
-  /// can retry (or relaunch, where restore probes it again).
+  /// Starts the OIDC login in the system browser (Custom Tab), handles the
+  /// `traces://auth` callback, exchanges the one-time code for a normal
+  /// `session` cookie, and completes sign-in through [completeOidcSignIn].
+  Future<bool> signInWithOidc() async {
+    if (state.serverUrl.trim().isEmpty) {
+      state = state.copyWith(
+        status: AuthStatus.needsLogin,
+        error: 'No server configured. Connect to a server first.',
+      );
+      return false;
+    }
+    state = state.copyWith(status: AuthStatus.loading, clearError: true);
+    try {
+      final authenticate = ref.read(oidcBrowserAuthenticatorProvider);
+      final result = await authenticate(
+        url: oidcLoginUrl,
+        callbackUrlScheme: oidcCallbackScheme,
+      );
+      final callback = Uri.parse(result);
+      if (callback.scheme != oidcCallbackScheme ||
+          callback.host != oidcCallbackHost) {
+        state = state.copyWith(
+          status: AuthStatus.needsLogin,
+          error: 'SSO sign-in returned an unexpected response.',
+        );
+        return false;
+      }
+      final oidcError = callback.queryParameters['error'];
+      if (oidcError != null && oidcError.isNotEmpty) {
+        state = state.copyWith(
+          status: AuthStatus.needsLogin,
+          error: _oidcErrorMessage(oidcError),
+        );
+        return false;
+      }
+      final code = callback.queryParameters['code'];
+      if (code == null || code.isEmpty) {
+        state = state.copyWith(
+          status: AuthStatus.needsLogin,
+          error: 'SSO sign-in did not return a code.',
+        );
+        return false;
+      }
+      final session = await client.exchangeMobileCode(code);
+      if (session == null || session.isEmpty) {
+        state = state.copyWith(
+          status: AuthStatus.needsLogin,
+          error: 'The server did not return a session. Please try again.',
+        );
+        return false;
+      }
+      await completeOidcSignIn(session);
+      return state.isAuthenticated;
+    } on PlatformException catch (error) {
+      final cancelled =
+          error.code == 'CANCELED' || error.code.toLowerCase() == 'canceled';
+      state = state.copyWith(
+        status: AuthStatus.needsLogin,
+        error: cancelled
+            ? 'SSO sign-in was cancelled.'
+            : 'SSO sign-in could not be completed. Please try again.',
+      );
+      return false;
+    } on ApiException catch (error) {
+      state = state.copyWith(
+        status: AuthStatus.needsLogin,
+        error: error.message,
+      );
+      return false;
+    } on FormatException {
+      state = state.copyWith(
+        status: AuthStatus.needsLogin,
+        error: 'SSO sign-in returned an unexpected response.',
+      );
+      return false;
+    } on Object {
+      state = state.copyWith(
+        status: AuthStatus.needsLogin,
+        error: 'SSO sign-in failed. Please try again.',
+      );
+      return false;
+    }
+  }
+
+  String _oidcErrorMessage(String message) {
+    switch (message) {
+      case 'access_denied':
+      case 'canceled':
+      case 'CANCELED':
+        return 'SSO sign-in was cancelled.';
+      case 'oidc_expired':
+        return 'SSO sign-in expired. Please try again.';
+      default:
+        return 'SSO sign-in failed: $message';
+    }
+  }
+
+  /// Completes sign-in with a `session` cookie returned by the mobile OIDC
+  /// exchange. The cookie is persisted before the CSRF handshake so a transient
+  /// failure does not throw away a valid session; the error is surfaced and the
+  /// user can retry (or relaunch, where restore probes it again).
   Future<void> completeOidcSignIn(String sessionCookie) async {
     client.applySession(sessionCookie);
     await _storage.writeSessionCookie(sessionCookie);

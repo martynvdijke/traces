@@ -71,6 +71,17 @@ void main() {
     }
   });
 
+  test('manifest registers the traces://auth OIDC callback activity', () {
+    expect(
+      manifest,
+      contains('com.linusu.flutter_web_auth_2.CallbackActivity'),
+    );
+    expect(manifest, contains('android:scheme="traces"'));
+    expect(manifest, contains('android:host="auth"'));
+    expect(manifest, contains('android:exported="true"'));
+    expect(manifest, contains('android:taskAffinity=""'));
+  });
+
   test('release build wires key.properties signing with a debug fallback', () {
     expect(gradle, contains('key.properties'));
     expect(gradle, contains('releaseSigningConfig'));

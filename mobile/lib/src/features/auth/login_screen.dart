@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/providers.dart';
 import '../../widgets/traces_logo.dart';
-import 'oidc_webview_screen.dart';
 
 /// Username/password sign-in, first-run admin creation, and SSO entry point.
 class LoginScreen extends ConsumerStatefulWidget {
@@ -43,25 +42,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _signInWithOidc() async {
-    final cookie = await Navigator.of(context).push<String>(
-      MaterialPageRoute(builder: (_) => const OidcWebViewScreen()),
-    );
-    if (!mounted || cookie == null || cookie.isEmpty) return;
-    try {
-      await ref
-          .read(authControllerProvider.notifier)
-          .completeOidcSignIn(cookie);
-    } on Object catch (error) {
-      // The controller normally records a CSRF/network failure as auth state;
-      // this is a last-resort guard so it can never escape as an uncaught
-      // exception from the navigation callback. The cookie stays saved.
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not complete sign-in: $error'),
-        ),
-      );
-    }
+    FocusScope.of(context).unfocus();
+    await ref.read(authControllerProvider.notifier).signInWithOidc();
   }
 
   Future<void> _signInWithDemo() async {

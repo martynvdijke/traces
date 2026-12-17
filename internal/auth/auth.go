@@ -144,6 +144,26 @@ func (s *Service) setSessionCookie(c *gin.Context, value string, maxAge int) {
 	})
 }
 
+// sessionTTL returns the configured sliding session lifetime. The SessionStore
+// holds the configured TTL; a service without a store falls back to the env
+// default (used by minimal tests).
+func (s *Service) sessionTTL() time.Duration {
+	if s.sessions != nil {
+		return s.sessions.TTL()
+	}
+	return sessionTTLFromEnv()
+}
+
+// sessionExpiry returns the unix timestamp for a freshly created session.
+func (s *Service) sessionExpiry() int64 {
+	return time.Now().Add(s.sessionTTL()).Unix()
+}
+
+// sessionMaxAge returns the session cookie Max-Age in seconds.
+func (s *Service) sessionMaxAge() int {
+	return int(s.sessionTTL() / time.Second)
+}
+
 type Deps struct {
 	DB           *sql.DB
 	Log          *logging.LogService
@@ -347,9 +367,9 @@ func (s *Service) HandleLogin(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate session"})
 			return
 		}
-		s.sessions.Set(sessionID, SessionInfo{UserID: 0, ExpiresAt: time.Now().Add(24 * time.Hour).Unix()})
+		s.sessions.Set(sessionID, SessionInfo{UserID: 0, ExpiresAt: s.sessionExpiry()})
 		s.sessions.SetCSRF(sessionID, fmt.Sprintf("%x", sha256.Sum256([]byte(sessionID+"-csrf"))))
-		s.setSessionCookie(c, sessionID, 86400)
+		s.setSessionCookie(c, sessionID, s.sessionMaxAge())
 		s.clearLoginFailures(ipKey, userKey)
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 		return
@@ -392,9 +412,9 @@ func (s *Service) createSession(c *gin.Context, userID int64) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate session"})
 		return
 	}
-	s.sessions.Set(sessionID, SessionInfo{UserID: userID, ExpiresAt: time.Now().Add(24 * time.Hour).Unix()})
+	s.sessions.Set(sessionID, SessionInfo{UserID: userID, ExpiresAt: s.sessionExpiry()})
 	s.sessions.SetCSRF(sessionID, fmt.Sprintf("%x", sha256.Sum256([]byte(sessionID+"-csrf"))))
-	s.setSessionCookie(c, sessionID, 86400)
+	s.setSessionCookie(c, sessionID, s.sessionMaxAge())
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 

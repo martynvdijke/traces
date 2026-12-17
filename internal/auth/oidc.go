@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
@@ -126,9 +126,33 @@ func setOIDCTempCookie(c *gin.Context, name, value string) {
 }
 
 func clearOIDCTempCookies(c *gin.Context) {
-	for _, name := range []string{"oidc_state", "oidc_nonce", "oidc_verifier"} {
-		http.SetCookie(c.Writer, &http.Cookie{Name: name, Value: "", Path: "/api/auth/oidc/", MaxAge: -1, HttpOnly: true})
+	for _, name := range []string{"oidc_state", "oidc_nonce", "oidc_verifier", "oidc_mobile"} {
+		http.SetCookie(c.Writer, &http.Cookie{Name: name, Value: "", Path: "/api/auth/oidc/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
+}
+
+func clearOIDCMobileCookie(c *gin.Context) {
+	http.SetCookie(c.Writer, &http.Cookie{Name: "oidc_mobile", Value: "", Path: "/api/auth/oidc/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+}
+
+// isMobileOIDC reports whether the browser flow was started by the mobile app.
+// The flag is an HttpOnly cookie set by HandleOIDCLogin for ?mobile=1.
+func isMobileOIDC(c *gin.Context) bool {
+	v, err := c.Cookie("oidc_mobile")
+	return err == nil && v == "1"
+}
+
+// oidcCallbackFail completes a failed callback. Mobile flows get an error
+// redirect to the app's custom scheme; browser flows keep the JSON API error.
+func oidcCallbackFail(c *gin.Context, status int, message string) {
+	mobile := isMobileOIDC(c)
+	clearOIDCTempCookies(c)
+	c.Header("Cache-Control", "no-store")
+	if mobile {
+		c.Redirect(http.StatusFound, mobileAuthCallbackURL+"?error="+url.QueryEscape(message))
+		return
+	}
+	c.JSON(status, gin.H{"error": message})
 }
 
 func (s *Service) HandleOIDCLogin(c *gin.Context) {
@@ -159,6 +183,11 @@ func (s *Service) HandleOIDCLogin(c *gin.Context) {
 	setOIDCTempCookie(c, "oidc_state", state)
 	setOIDCTempCookie(c, "oidc_nonce", nonce)
 	setOIDCTempCookie(c, "oidc_verifier", verifier)
+	if c.Query("mobile") == "1" {
+		setOIDCTempCookie(c, "oidc_mobile", "1")
+	} else {
+		clearOIDCMobileCookie(c)
+	}
 
 	s.oidcMu.Lock()
 	cfg := s.oidcOAuth2
@@ -169,26 +198,24 @@ func (s *Service) HandleOIDCLogin(c *gin.Context) {
 
 func (s *Service) HandleOIDCCallback(c *gin.Context) {
 	if !s.OIDCReady() {
-		c.JSON(http.StatusNotFound, gin.H{"error": "OIDC login is not enabled"})
+		oidcCallbackFail(c, http.StatusNotFound, "OIDC login is not enabled")
 		return
 	}
+	mobile := isMobileOIDC(c)
 	stateCookie, err := c.Cookie("oidc_state")
 	if err != nil || stateCookie == "" || c.Query("state") != stateCookie {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid state"})
+		oidcCallbackFail(c, http.StatusBadRequest, "Invalid state")
 		return
 	}
 	verifier, err := c.Cookie("oidc_verifier")
 	if err != nil || verifier == "" {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Missing PKCE verifier"})
+		oidcCallbackFail(c, http.StatusBadRequest, "Missing PKCE verifier")
 		return
 	}
 	nonce, _ := c.Cookie("oidc_nonce")
 	if err := s.ensureOIDCProvider(c.Request.Context()); err != nil {
-		clearOIDCTempCookies(c)
 		log.Printf("[OIDC] Discovery failed for %s: %v", s.oidcCfg.IssuerURL, err)
-		c.JSON(http.StatusBadGateway, gin.H{"error": "Identity provider unavailable"})
+		oidcCallbackFail(c, http.StatusBadGateway, "Identity provider unavailable")
 		return
 	}
 
@@ -200,37 +227,31 @@ func (s *Service) HandleOIDCCallback(c *gin.Context) {
 	ctx := c.Request.Context()
 	token, err := cfg.Exchange(ctx, c.Query("code"), oauth2.VerifierOption(verifier))
 	if err != nil {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Code exchange failed"})
+		oidcCallbackFail(c, http.StatusUnauthorized, "Code exchange failed")
 		return
 	}
 	rawID, ok := token.Extra("id_token").(string)
 	if !ok || rawID == "" {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "No ID token returned"})
+		oidcCallbackFail(c, http.StatusUnauthorized, "No ID token returned")
 		return
 	}
 	idToken, err := verifierCfg.Verify(ctx, rawID)
 	if err != nil {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid ID token"})
+		oidcCallbackFail(c, http.StatusUnauthorized, "Invalid ID token")
 		return
 	}
 	if nonce != "" && idToken.Nonce != nonce {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid nonce"})
+		oidcCallbackFail(c, http.StatusUnauthorized, "Invalid nonce")
 		return
 	}
 	var claims oidcClaims
 	if err := idToken.Claims(&claims); err != nil {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid ID token claims"})
+		oidcCallbackFail(c, http.StatusUnauthorized, "Invalid ID token claims")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
 	if email == "" || !claims.EmailVerified {
-		clearOIDCTempCookies(c)
-		c.JSON(http.StatusForbidden, gin.H{"error": "Verified email required"})
+		oidcCallbackFail(c, http.StatusForbidden, "Verified email required")
 		return
 	}
 	name := claims.Name
@@ -239,19 +260,34 @@ func (s *Service) HandleOIDCCallback(c *gin.Context) {
 	}
 	userID, err := s.oidcLinkOrProvision(idToken.Subject, email, name, claims.Groups)
 	if err != nil {
-		clearOIDCTempCookies(c)
-		httpx.ServerError(c, err)
+		if mobile {
+			oidcCallbackFail(c, http.StatusInternalServerError, "Could not complete sign-in")
+		} else {
+			clearOIDCTempCookies(c)
+			httpx.ServerError(c, err)
+		}
 		return
 	}
 	clearOIDCTempCookies(c)
+	c.Header("Cache-Control", "no-store")
+	if mobile {
+		code, err := s.createMobileAuthCode(userID)
+		if err != nil {
+			log.Printf("[OIDC] Failed to create mobile auth code: %v", err)
+			c.Redirect(http.StatusFound, mobileAuthCallbackURL+"?error="+url.QueryEscape("Could not complete sign-in"))
+			return
+		}
+		c.Redirect(http.StatusFound, mobileAuthCallbackURL+"?code="+url.QueryEscape(code))
+		return
+	}
 	sessionID, err := GenerateSessionID()
 	if err != nil {
 		httpx.ServerError(c, err)
 		return
 	}
-	s.sessions.Set(sessionID, SessionInfo{UserID: userID, ExpiresAt: time.Now().Add(24 * time.Hour).Unix()})
+	s.sessions.Set(sessionID, SessionInfo{UserID: userID, ExpiresAt: s.sessionExpiry()})
 	s.sessions.SetCSRF(sessionID, oidcCSRFToken(sessionID))
-	s.setSessionCookie(c, sessionID, 86400)
+	s.setSessionCookie(c, sessionID, s.sessionMaxAge())
 	c.Redirect(http.StatusFound, "/admin.html")
 }
 

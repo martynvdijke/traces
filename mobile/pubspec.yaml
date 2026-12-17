@@ -41,6 +41,7 @@ dependencies:
   image_picker: ^1.2.4
   geolocator: ^14.1.1
   flutter_secure_storage: ^11.2.0
+  flutter_web_auth_2: ^6.0.0
   webview_flutter: ^4.14.1
   intl: ^0.20.3
   http_parser: ^4.1.2
