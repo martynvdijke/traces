@@ -1,3 +1,5 @@
+## [2.11.4](https://github.com/martynvdijke/traces/compare/v2.11.3...v2.11.4) (2026-12-18)
+
 ## [2.11.3](https://github.com/martynvdijke/traces/compare/v2.11.2...v2.11.3) (2026-12-17)
 
 ## [2.11.2](https://github.com/martynvdijke/traces/compare/v2.11.1...v2.11.2) (2026-12-17)
