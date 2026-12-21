@@ -1,3 +1,10 @@
+## [2.11.5](https://github.com/martynvdijke/traces/compare/v2.11.4...v2.11.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([#160](https://github.com/martynvdijke/traces/issues/160)) ([8b458a0](https://github.com/martynvdijke/traces/commit/8b458a0842f9eeb5a757c6ef6b3d9503a481d3a7))
+
 ## [2.11.4](https://github.com/martynvdijke/traces/compare/v2.11.3...v2.11.4) (2026-12-18)
 
 ## [2.11.3](https://github.com/martynvdijke/traces/compare/v2.11.2...v2.11.3) (2026-12-17)
