@@ -81,6 +81,10 @@ func TestBuildFCMMessageCarriesNotificationAndURL(t *testing.T) {
 	if msg.Android == nil || msg.Android.Priority != "high" {
 		t.Errorf("android priority = %+v", msg.Android)
 	}
+	if msg.Android == nil || msg.Android.Notification == nil ||
+		msg.Android.Notification.ChannelID != fcmAndroidChannelID {
+		t.Errorf("android notification channel = %+v", msg.Android)
+	}
 
 	raw, err := json.Marshal(fcmRequest{Message: msg})
 	if err != nil {
@@ -88,6 +92,9 @@ func TestBuildFCMMessageCarriesNotificationAndURL(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"token":"token-1"`) {
 		t.Errorf("wire body does not embed the token: %s", raw)
+	}
+	if !strings.Contains(string(raw), `"android":{"priority":"high","notification":{"channel_id":"traces_default"}}`) {
+		t.Errorf("wire body does not name the Android channel: %s", raw)
 	}
 }
 

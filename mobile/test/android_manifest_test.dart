@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  final manifest =
-      File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+  final manifest = File('android/app/src/main/AndroidManifest.xml')
+      .readAsStringSync();
   final gradle = File('android/app/build.gradle.kts').readAsStringSync();
 
   test('manifest grants INTERNET', () {
@@ -17,9 +17,8 @@ void main() {
       isNot(contains('android:usesCleartextTraffic="true"')),
       reason: 'the session cookie must never travel over cleartext in release',
     );
-    final debugManifest = File(
-      'android/app/src/debug/AndroidManifest.xml',
-    ).readAsStringSync();
+    final debugManifest = File('android/app/src/debug/AndroidManifest.xml')
+        .readAsStringSync();
     expect(debugManifest, contains('android:usesCleartextTraffic="true"'));
   });
 
@@ -37,6 +36,17 @@ void main() {
       manifest,
       contains('com.google.firebase.messaging.default_notification_channel_id'),
     );
+  });
+
+  test('MainActivity pre-creates the traces_default notification channel', () {
+    final activity = File(
+      'android/app/src/main/kotlin/xyz/vandijke/traces/MainActivity.kt',
+    ).readAsStringSync();
+    expect(activity, contains('NotificationChannel'));
+    expect(activity, contains('"traces_default"'));
+    expect(activity, contains('IMPORTANCE_HIGH'));
+    expect(activity, contains('Build.VERSION_CODES.O'));
+    expect(manifest, contains('android:value="traces_default"'));
   });
 
   test('manifest keeps the session out of Android backups', () {
@@ -92,13 +102,20 @@ void main() {
     final activity = RegExp(r'android:name="\.([A-Za-z0-9_]+)"')
         .firstMatch(manifest)
         ?.group(1);
-    expect(activity, isNotNull,
-        reason: 'AndroidManifest must declare a launcher activity');
+    expect(
+      activity,
+      isNotNull,
+      reason: 'AndroidManifest must declare a launcher activity',
+    );
 
     final namespace = RegExp(r'namespace\s*=\s*"([^"]+)"')
         .firstMatch(gradle)
         ?.group(1);
-    expect(namespace, isNotNull, reason: 'build.gradle.kts must set a namespace');
+    expect(
+      namespace,
+      isNotNull,
+      reason: 'build.gradle.kts must set a namespace',
+    );
 
     final source = File(
       'android/app/src/main/kotlin/${namespace!.replaceAll('.', '/')}/$activity.kt',
@@ -106,7 +123,8 @@ void main() {
     expect(
       source.existsSync(),
       isTrue,
-      reason: 'The launcher Activity source must be committed; a missing '
+      reason:
+          'The launcher Activity source must be committed; a missing '
           '$activity.kt builds fine but crashes on launch with '
           'ActivityNotFoundException (an unanchored "traces" entry in the root '
           '.gitignore used to hide it from git).',

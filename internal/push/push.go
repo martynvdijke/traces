@@ -276,8 +276,17 @@ type fcmNotification struct {
 	Body  string `json:"body,omitempty"`
 }
 
+// fcmAndroidChannelID must match the notification channel the Android app
+// creates in MainActivity and names in its manifest.
+const fcmAndroidChannelID = "traces_default"
+
+type fcmAndroidNotification struct {
+	ChannelID string `json:"channel_id,omitempty"`
+}
+
 type fcmAndroid struct {
-	Priority string `json:"priority,omitempty"`
+	Priority     string                  `json:"priority,omitempty"`
+	Notification *fcmAndroidNotification `json:"notification,omitempty"`
 }
 
 type fcmMessageBody struct {
@@ -359,7 +368,10 @@ func buildFCMMessage(token string, n Notification) fcmMessageBody {
 		Token:        token,
 		Notification: &fcmNotification{Title: n.Title, Body: n.Body},
 		Data:         data,
-		Android:      &fcmAndroid{Priority: "high"},
+		Android: &fcmAndroid{
+			Priority:     "high",
+			Notification: &fcmAndroidNotification{ChannelID: fcmAndroidChannelID},
+		},
 	}
 }
 
