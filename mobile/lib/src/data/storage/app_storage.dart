@@ -58,6 +58,15 @@ class AppStorage {
   Future<bool> readPushEnabled() async =>
       (await _store.read(pushEnabledKey)) == 'true';
 
+  /// The persisted choice as a tri-state: null when the user has never chosen,
+  /// true when enabled, false when explicitly disabled or permission was
+  /// denied. Kept across sign-out so an opt-out is never prompted over.
+  Future<bool?> readPushChoice() async {
+    final raw = await _store.read(pushEnabledKey);
+    if (raw == null) return null;
+    return raw == 'true';
+  }
+
   Future<void> writePushEnabled(bool enabled) =>
       _store.write(pushEnabledKey, enabled ? 'true' : 'false');
 
