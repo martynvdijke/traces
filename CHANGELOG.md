@@ -1,3 +1,10 @@
+## [2.11.8](https://github.com/martynvdijke/traces/compare/v2.11.7...v2.11.8) (2026-12-23)
+
+
+### Bug Fixes
+
+* auto-enable Android push on sign-in with persisted opt-out ([#163](https://github.com/martynvdijke/traces/issues/163)) ([611ae4e](https://github.com/martynvdijke/traces/commit/611ae4ef3ec8c5b4cb1ff4b1a88a7fa9fd9c6de1))
+
 ## [2.11.7](https://github.com/martynvdijke/traces/compare/v2.11.6...v2.11.7) (2026-12-23)
 
 
