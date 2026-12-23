@@ -1,3 +1,10 @@
+## [2.11.7](https://github.com/martynvdijke/traces/compare/v2.11.6...v2.11.7) (2026-12-23)
+
+
+### Bug Fixes
+
+* send and pre-create the traces_default Android notification channel ([#162](https://github.com/martynvdijke/traces/issues/162)) ([e2c8f3f](https://github.com/martynvdijke/traces/commit/e2c8f3f9579dd393400189e2f19dad7ff67d2ce0))
+
 ## [2.11.6](https://github.com/martynvdijke/traces/compare/v2.11.5...v2.11.6) (2026-12-22)
 
 ## [2.11.5](https://github.com/martynvdijke/traces/compare/v2.11.4...v2.11.5) (2026-12-21)
