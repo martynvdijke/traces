@@ -23,6 +23,62 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   debugPrint('Push message received in the background: ${message.messageId}');
 }
 
+/// The Firebase Cloud Messaging calls [PushService] makes. Kept behind a small
+/// interface so tests can drive permission and token outcomes without a
+/// Firebase app.
+class PushMessaging {
+  const PushMessaging();
+
+  /// Whether Firebase has already been started for this process.
+  bool get isStarted => Firebase.apps.isNotEmpty;
+
+  Stream<RemoteMessage> get foregroundMessages => FirebaseMessaging.onMessage;
+
+  Stream<String> get tokenRefreshes =>
+      // ignore: deprecated_member_use
+      FirebaseMessaging.instance.onTokenRefresh;
+
+  Future<bool> start(FirebaseOptions options) async {
+    if (isStarted) return true;
+    try {
+      await Firebase.initializeApp(options: options);
+    } on FirebaseException catch (error) {
+      if (error.code != 'duplicate-app') {
+        debugPrint('Firebase could not start: ${error.message ?? error.code}');
+        return false;
+      }
+    } catch (error) {
+      debugPrint('Firebase could not start: $error');
+      return false;
+    }
+    return true;
+  }
+
+  Future<AuthorizationStatus> requestPermission() async =>
+      (await FirebaseMessaging.instance.requestPermission()).authorizationStatus;
+
+  Future<String?> readToken() async {
+    try {
+      // ignore: deprecated_member_use
+      final token = await FirebaseMessaging.instance.getToken();
+      final value = token?.trim() ?? '';
+      return value.isEmpty ? null : value;
+    } catch (error) {
+      debugPrint('Push token could not be read: $error');
+      return null;
+    }
+  }
+
+  Future<void> deleteToken() async {
+    try {
+      // ignore: deprecated_member_use
+      await FirebaseMessaging.instance.deleteToken();
+    } catch (error) {
+      debugPrint('Push token could not be deleted: $error');
+    }
+  }
+}
+
 /// Starts Firebase Cloud Messaging from configuration fetched at runtime, so
 /// no google-services.json is needed in the build.
 ///
@@ -30,19 +86,25 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
 /// starts Firebase, asks for permission, and keeps the registration token in
 /// sync with `/api/push/devices`.
 class PushService {
-  PushService(this._api, this._storage);
+  PushService(
+    this._api,
+    this._storage, {
+    PushMessaging messaging = const PushMessaging(),
+  }) : _messaging = messaging; // ignore: prefer_initializing_formals
 
   final ApiClient _api;
   final AppStorage _storage;
+  final PushMessaging _messaging;
 
   final _foreground = StreamController<RemoteMessage>.broadcast();
   StreamSubscription<RemoteMessage>? _foregroundSub;
   StreamSubscription<String>? _tokenRefreshSub;
+  Future<bool>? _ensuring;
 
   /// Messages that arrive while the app is in the foreground.
   Stream<RemoteMessage> get foregroundMessages => _foreground.stream;
 
-  bool get isAvailable => Firebase.apps.isNotEmpty;
+  bool get isAvailable => _messaging.isStarted;
 
   String get platform => switch (defaultTargetPlatform) {
     TargetPlatform.android => 'android',
@@ -80,20 +142,51 @@ class PushService {
     return true;
   }
 
+  /// Prepares push for an authenticated session while honoring the persisted
+  /// choice. An explicit `false` is left alone without prompting; `true`
+  /// restores the existing registration; `null` (never chosen) turns push on
+  /// automatically and saves the outcome. Concurrent callers share one run.
+  Future<bool> ensureEnabled() async {
+    final pending = _ensuring;
+    if (pending != null) return pending;
+    final future = _ensureEnabled();
+    _ensuring = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_ensuring, future)) _ensuring = null;
+    }
+  }
+
+  Future<bool> _ensureEnabled() async {
+    final choice = await _readChoice();
+    if (choice == false) return false;
+    if (choice == true) return restore();
+    return enable();
+  }
+
   /// Turns push on: starts Firebase, asks for permission, registers this
   /// device's token and remembers the choice. Returns false when the server has
-  /// no usable configuration or the token cannot be obtained.
+  /// no usable configuration, permission is denied, or the token cannot be
+  /// obtained. A denied permission is remembered as an explicit opt-out.
   Future<bool> enable() async {
     final config = await fetchConfig();
     if (config == null || !config.usable) return false;
-    if (!await _initialize(config)) return false;
+    // Do not attach the token-refresh registration until permission is granted.
+    if (!await _initialize(config, registerTokens: false)) return false;
 
+    var permission = AuthorizationStatus.authorized;
     try {
-      await FirebaseMessaging.instance.requestPermission();
+      permission = await _messaging.requestPermission();
     } catch (error) {
       debugPrint('Notification permission could not be requested: $error');
     }
+    if (permission == AuthorizationStatus.denied) {
+      await _writeEnabled(false);
+      return false;
+    }
 
+    _listen(registerTokens: true);
     final token = await _token();
     if (token == null) return false;
     if (!await _register(token)) return false;
@@ -114,15 +207,8 @@ class PushService {
     }
     await _tokenRefreshSub?.cancel();
     _tokenRefreshSub = null;
-    try {
-      if (Firebase.apps.isNotEmpty) {
-        // The backend registers FCM registration tokens, which the newer
-        // FID-based API does not return.
-        // ignore: deprecated_member_use
-        await FirebaseMessaging.instance.deleteToken();
-      }
-    } catch (error) {
-      debugPrint('Push token could not be deleted: $error');
+    if (_messaging.isStarted) {
+      await _messaging.deleteToken();
     }
     await _writeEnabled(false);
   }
@@ -152,52 +238,35 @@ class PushService {
     _foreground.close();
   }
 
-  Future<bool> _initialize(PushConfig config) async {
-    if (Firebase.apps.isNotEmpty) {
-      _listen();
-      return true;
-    }
-    try {
-      await Firebase.initializeApp(
-        options: FirebaseOptions(
-          apiKey: config.apiKey,
-          appId: config.appId,
-          messagingSenderId: config.messagingSenderId,
-          projectId: config.projectId,
-        ),
-      );
-    } on FirebaseException catch (error) {
-      if (error.code != 'duplicate-app') {
-        debugPrint('Firebase could not start: ${error.message ?? error.code}');
-        return false;
-      }
-    } catch (error) {
-      debugPrint('Firebase could not start: $error');
-      return false;
-    }
-    _listen();
+  Future<bool> _initialize(
+    PushConfig config, {
+    bool registerTokens = true,
+  }) async {
+    final started = await _messaging.start(
+      FirebaseOptions(
+        apiKey: config.apiKey,
+        appId: config.appId,
+        messagingSenderId: config.messagingSenderId,
+        projectId: config.projectId,
+      ),
+    );
+    if (!started) return false;
+    _listen(registerTokens: registerTokens);
     return true;
   }
 
-  void _listen() {
-    _foregroundSub ??= FirebaseMessaging.onMessage.listen(_foreground.add);
-    // ignore: deprecated_member_use
-    _tokenRefreshSub ??= FirebaseMessaging.instance.onTokenRefresh.listen(
-      (token) => unawaited(_register(token)),
-    );
+  void _listen({required bool registerTokens}) {
+    _foregroundSub ??= _messaging.foregroundMessages.listen(_foreground.add);
+    if (registerTokens) {
+      _tokenRefreshSub ??= _messaging.tokenRefreshes.listen(
+        (token) => unawaited(_register(token)),
+      );
+    }
   }
 
   Future<String?> _token() async {
-    if (Firebase.apps.isEmpty) return null;
-    try {
-      // ignore: deprecated_member_use
-      final token = await FirebaseMessaging.instance.getToken();
-      final value = token?.trim() ?? '';
-      return value.isEmpty ? null : value;
-    } catch (error) {
-      debugPrint('Push token could not be read: $error');
-      return null;
-    }
+    if (!_messaging.isStarted) return null;
+    return _messaging.readToken();
   }
 
   Future<bool> _register(String token) async {
@@ -218,13 +287,16 @@ class PushService {
     }
   }
 
-  Future<bool> _readEnabled() async {
+  Future<bool?> _readChoice() async {
     try {
-      return await _storage.readPushEnabled();
-    } catch (_) {
+      return await _storage.readPushChoice();
+    } catch (error) {
+      debugPrint('Notification setting could not be read: $error');
       return false;
     }
   }
+
+  Future<bool> _readEnabled() async => (await _readChoice()) == true;
 
   Future<void> _writeEnabled(bool value) async {
     try {

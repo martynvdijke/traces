@@ -73,10 +73,10 @@ class NotificationController extends Notifier<NotificationState> {
 
   PushService get _service => ref.read(pushServiceProvider);
 
-  /// Asks the server whether push is configured, restores a previously
-  /// enabled registration, and reads the saved choice.
+  /// Asks the server whether push is configured, prepares the device from the
+  /// persisted tri-state choice, and reads the resulting state.
   Future<void> refresh() async {
-    await _service.restore();
+    await _service.ensureEnabled();
     final config = await _service.fetchConfig();
     final available = config?.usable ?? false;
     final enabled = available && await _service.isEnabled(config: config);
