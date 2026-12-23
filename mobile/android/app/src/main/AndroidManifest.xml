@@ -63,9 +63,9 @@
             android:name="flutterEmbedding"
             android:value="2" />
         <!-- Tray notifications use the launcher mark and a named channel so an
-             operator can tune their importance in Android settings. The FCM SDK
-             creates the channel on first use. No google-services.json is
-             needed: the app receives its Firebase options from the server. -->
+             operator can tune their importance in Android settings. MainActivity
+             creates the traces_default channel on startup. No google-services.json
+             is needed: the app receives its Firebase options from the server. -->
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_icon"
             android:resource="@mipmap/ic_launcher" />
