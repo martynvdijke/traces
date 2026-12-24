@@ -1,3 +1,16 @@
+# [2.12.0](https://github.com/martynvdijke/traces/compare/v2.11.9...v2.12.0) (2026-12-24)
+
+
+### Bug Fixes
+
+* **mobile:** show sign-in on configured servers ([6f8b957](https://github.com/martynvdijke/traces/commit/6f8b957605da142a3d8040eac75728958df016f8))
+
+
+### Features
+
+* **mobile:** add memory editing and UI polish ([30134c4](https://github.com/martynvdijke/traces/commit/30134c47725d4eebd7cbce18b6763e6b2ea25d05))
+* **web:** add GPS location editing and polish the interface ([5a0d190](https://github.com/martynvdijke/traces/commit/5a0d1909a1f1a27cd3b92bc8428df6944f3ab576))
+
 ## [2.11.9](https://github.com/martynvdijke/traces/compare/v2.11.8...v2.11.9) (2026-12-24)
 
 
