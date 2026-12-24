@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../data/api/server_url.dart';
 import '../../data/models/person.dart';
 import '../../data/models/person_events.dart';
 import '../../state/providers.dart';
 import '../../widgets/async_value_view.dart';
+import '../../widgets/people_picker.dart';
 import '../timeline/event_card.dart';
 import '../timeline/media_lightbox.dart';
 
@@ -29,31 +29,41 @@ class PersonProfileScreen extends ConsumerWidget {
           final mediaItems = data.events
               .where((event) => event.hasMedia)
               .toList(growable: false);
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 32),
-            children: [
-              _Header(person: data.person, baseUrl: baseUrl),
-              if (data.events.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 48),
-                  child: EmptyView(
-                    message: 'No memories tagged with this person yet',
+          return RefreshIndicator(
+            onRefresh: () async {
+              ref.invalidate(personEventsProvider(personId));
+              ref.invalidate(personsProvider);
+              await ref.read(personEventsProvider(personId).future);
+            },
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(bottom: 32),
+              children: [
+                _Header(person: data.person, baseUrl: baseUrl),
+                if (data.events.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: EmptyView(
+                      icon: Icons.person_search_outlined,
+                      message: 'No memories tagged with this person yet',
+                    ),
                   ),
-                ),
-              for (final event in data.events)
-                EventCard(
-                  event: event,
-                  onOpenMedia: event.hasMedia
-                      ? () => MediaLightbox.show(
+                for (final event in data.events)
+                  EventCard(
+                    event: event,
+                    onOpenMedia: event.hasMedia
+                        ? () => MediaLightbox.show(
                             context,
                             items: mediaItems,
-                            initialIndex: mediaItems
-                                .indexWhere((item) => item.id == event.id),
+                            initialIndex: mediaItems.indexWhere(
+                              (item) => item.id == event.id,
+                            ),
                             baseUrl: baseUrl,
                           )
-                      : null,
-                ),
-            ],
+                        : null,
+                  ),
+              ],
+            ),
           );
         },
       ),
@@ -70,27 +80,11 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final avatar =
-        person.avatarUrl.isEmpty ? null : absoluteUrl(baseUrl, person.avatarUrl);
-
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
         children: [
-          CircleAvatar(
-            radius: 40,
-            backgroundColor: scheme.primaryContainer,
-            backgroundImage: avatar == null ? null : NetworkImage(avatar),
-            child: avatar == null
-                ? Text(
-                    person.initial,
-                    style: theme.textTheme.headlineMedium?.copyWith(
-                      color: scheme.onPrimaryContainer,
-                    ),
-                  )
-                : null,
-          ),
+          PersonAvatar(person: person, baseUrl: baseUrl, radius: 40),
           const SizedBox(height: 12),
           Text(
             person.name,

@@ -5,6 +5,8 @@ import '../../data/api/server_url.dart';
 import '../../data/models/person.dart';
 import '../../data/models/timeline_event.dart';
 import '../../state/providers.dart';
+import '../../utils/coordinates.dart';
+import 'edit_event_screen.dart';
 
 /// A single timeline memory, with media thumbnail and quick actions.
 class EventCard extends ConsumerWidget {
@@ -49,10 +51,31 @@ class EventCard extends ConsumerWidget {
     }
   }
 
-  Future<void> _toggleFavorite(WidgetRef ref) async {
-    await ref.read(eventsRepositoryProvider).toggleFavorite(event.id);
-    ref.invalidate(timelineProvider);
-    _invalidatePeople(ref);
+  void _showMessage(BuildContext context, String message) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _edit(BuildContext context, WidgetRef ref) async {
+    await Navigator.of(context).push<TimelineEvent>(
+      MaterialPageRoute<TimelineEvent>(
+        builder: (_) => EditEventScreen(event: event),
+      ),
+    );
+  }
+
+  Future<void> _toggleFavorite(BuildContext context, WidgetRef ref) async {
+    try {
+      await ref.read(eventsRepositoryProvider).toggleFavorite(event.id);
+      ref.invalidate(timelineProvider);
+      ref.invalidate(compareProvider);
+      _invalidatePeople(ref);
+    } catch (error) {
+      if (!context.mounted) return;
+      _showMessage(context, 'Could not update favourite: $error');
+    }
   }
 
   Future<void> _delete(BuildContext context, WidgetRef ref) async {
@@ -67,6 +90,10 @@ class EventCard extends ConsumerWidget {
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('Delete'),
           ),
@@ -74,11 +101,13 @@ class EventCard extends ConsumerWidget {
       ),
     );
     if (confirmed != true) return;
-    await ref.read(eventsRepositoryProvider).deleteEvent(event.id);
-    ref.invalidate(timelineProvider);
-    ref.invalidate(mapDataProvider);
-    ref.invalidate(contributionsProvider);
-    _invalidatePeople(ref);
+    try {
+      await ref.read(eventsRepositoryProvider).deleteEvent(event.id);
+      invalidateEventData(ref);
+    } catch (error) {
+      if (!context.mounted) return;
+      _showMessage(context, 'Could not delete memory: $error');
+    }
   }
 
   @override
@@ -88,6 +117,12 @@ class EventCard extends ConsumerWidget {
     final baseUrl = ref.watch(authControllerProvider).serverUrl;
     final tags = event.tagList;
     final people = _people;
+    final hasLocation = event.location.isNotEmpty;
+    final locationLabel = hasLocation
+        ? event.location
+        : (event.hasGeo
+              ? formatCoordinates(event.latitude!, event.longitude!)
+              : '');
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -130,7 +165,9 @@ class EventCard extends ConsumerWidget {
                         if (event.isFavorite)
                           Icon(Icons.favorite, size: 16, color: scheme.error),
                         _Menu(
-                          onToggleFavorite: () => _toggleFavorite(ref),
+                          event: event,
+                          onEdit: () => _edit(context, ref),
+                          onToggleFavorite: () => _toggleFavorite(context, ref),
                           onDelete: () => _delete(context, ref),
                         ),
                       ],
@@ -150,19 +187,21 @@ class EventCard extends ConsumerWidget {
                         style: theme.textTheme.bodySmall,
                       ),
                     ],
-                    if (event.location.isNotEmpty) ...[
+                    if (locationLabel.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Row(
                         children: [
                           Icon(
-                            Icons.place_outlined,
+                            hasLocation
+                                ? Icons.place_outlined
+                                : Icons.my_location,
                             size: 14,
                             color: scheme.outline,
                           ),
                           const SizedBox(width: 4),
                           Expanded(
                             child: Text(
-                              event.location,
+                              locationLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall?.copyWith(
@@ -246,24 +285,85 @@ class _Thumbnail extends StatelessWidget {
 }
 
 class _Menu extends StatelessWidget {
-  const _Menu({required this.onToggleFavorite, required this.onDelete});
+  const _Menu({
+    required this.event,
+    required this.onEdit,
+    required this.onToggleFavorite,
+    required this.onDelete,
+  });
 
+  final TimelineEvent event;
+  final VoidCallback onEdit;
   final VoidCallback onToggleFavorite;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return PopupMenuButton<String>(
-      icon: const Icon(Icons.more_vert, size: 18),
-      padding: EdgeInsets.zero,
-      iconSize: 18,
+      icon: const Icon(Icons.more_vert, size: 20),
+      iconSize: 20,
+      padding: const EdgeInsets.all(4),
+      tooltip: 'Memory options',
       onSelected: (value) {
+        if (value == 'edit') onEdit();
         if (value == 'favorite') onToggleFavorite();
         if (value == 'delete') onDelete();
       },
-      itemBuilder: (context) => const [
-        PopupMenuItem(value: 'favorite', child: Text('Toggle favourite')),
-        PopupMenuItem(value: 'delete', child: Text('Delete')),
+      itemBuilder: (context) => [
+        PopupMenuItem<String>(
+          key: Key('event-edit-${event.id}'),
+          value: 'edit',
+          child: const Row(
+            children: [
+              Icon(Icons.edit_outlined, size: 18),
+              SizedBox(width: 12),
+              Flexible(
+                child: Text('Edit memory', overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          key: Key('event-favorite-${event.id}'),
+          value: 'favorite',
+          child: Row(
+            children: [
+              Icon(
+                event.isFavorite
+                    ? Icons.favorite_border
+                    : Icons.favorite_outline,
+                size: 18,
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  event.isFavorite
+                      ? 'Remove from favourites'
+                      : 'Add to favourites',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        ),
+        PopupMenuItem<String>(
+          key: Key('event-delete-${event.id}'),
+          value: 'delete',
+          child: Row(
+            children: [
+              Icon(Icons.delete_outline, size: 18, color: scheme.error),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  'Delete',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: scheme.error),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

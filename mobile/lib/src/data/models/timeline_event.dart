@@ -23,6 +23,7 @@ class TimelineEvent {
     this.tags = '',
     this.isPublic = false,
     this.isFavorite = false,
+    this.sortOrder = 0,
     this.createdAt = '',
     this.personId,
     this.latitude,
@@ -33,6 +34,8 @@ class TimelineEvent {
     this.recurring = '',
     this.weatherData = '',
     this.userId = 0,
+    this.revealAt = '',
+    this.revealedAt = '',
   });
 
   final int id;
@@ -49,6 +52,7 @@ class TimelineEvent {
   final String tags;
   final bool isPublic;
   final bool isFavorite;
+  final int sortOrder;
   final String createdAt;
   final int? personId;
   final double? latitude;
@@ -59,6 +63,8 @@ class TimelineEvent {
   final String recurring;
   final String weatherData;
   final int userId;
+  final String revealAt;
+  final String revealedAt;
 
   factory TimelineEvent.fromJson(Map<String, dynamic> json) {
     final personJson = json['person'];
@@ -105,6 +111,7 @@ class TimelineEvent {
       tags: asString(json['tags']),
       isPublic: asBool(json['is_public']),
       isFavorite: asBool(json['is_favorite']),
+      sortOrder: asInt(json['sort_order']),
       createdAt: asString(json['created_at']),
       personId:
           legacyPersonId ?? (personIds.isNotEmpty ? personIds.first : null),
@@ -118,11 +125,16 @@ class TimelineEvent {
       recurring: asString(json['recurring']),
       weatherData: asString(json['weather_data']),
       userId: asInt(json['user_id']),
+      revealAt: asString(json['reveal_at']),
+      revealedAt: asString(json['revealed_at']),
     );
   }
 
   /// Payload for `POST /api/events` (create when [id] is 0, update otherwise).
   ///
+  /// The server's update overwrites every column from the payload, so all
+  /// mutable fields — including media metadata, flags and reveal timestamps —
+  /// travel with the request to keep them intact during an edit.
   /// `person_ids` is authoritative on the server; `person_id` is still sent so
   /// older backend versions keep working.
   Map<String, dynamic> toJson() {
@@ -139,12 +151,19 @@ class TimelineEvent {
       'person_ids': ids,
       'media_type': mediaType,
       'media_url': mediaUrl,
+      'thumbnail': thumbnail,
+      'media_caption': mediaCaption,
       'tags': tags,
+      'sort_order': sortOrder,
+      'is_public': isPublic,
+      'is_favorite': isFavorite,
       'latitude': latitude,
       'longitude': longitude,
       'recurring': recurring,
       'user_id': userId,
       'weather_data': weatherData,
+      'reveal_at': revealAt,
+      'revealed_at': revealedAt,
     };
   }
 
@@ -178,6 +197,7 @@ class TimelineEvent {
     String? tags,
     bool? isPublic,
     bool? isFavorite,
+    int? sortOrder,
     String? createdAt,
     int? personId,
     double? latitude,
@@ -188,30 +208,47 @@ class TimelineEvent {
     String? recurring,
     String? weatherData,
     int? userId,
-  }) => TimelineEvent(
-    id: id ?? this.id,
-    title: title ?? this.title,
-    description: description ?? this.description,
-    date: date ?? this.date,
-    startTime: startTime ?? this.startTime,
-    endTime: endTime ?? this.endTime,
-    location: location ?? this.location,
-    mediaType: mediaType ?? this.mediaType,
-    mediaUrl: mediaUrl ?? this.mediaUrl,
-    thumbnail: thumbnail ?? this.thumbnail,
-    mediaCaption: mediaCaption ?? this.mediaCaption,
-    tags: tags ?? this.tags,
-    isPublic: isPublic ?? this.isPublic,
-    isFavorite: isFavorite ?? this.isFavorite,
-    createdAt: createdAt ?? this.createdAt,
-    personId: personId ?? this.personId,
-    latitude: latitude ?? this.latitude,
-    longitude: longitude ?? this.longitude,
-    person: person ?? this.person,
-    personIds: personIds ?? this.personIds,
-    people: people ?? this.people,
-    recurring: recurring ?? this.recurring,
-    weatherData: weatherData ?? this.weatherData,
-    userId: userId ?? this.userId,
-  );
+    String? revealAt,
+    String? revealedAt,
+    bool clearGeo = false,
+    bool clearPeople = false,
+  }) {
+    final nextLatitude = clearGeo ? null : (latitude ?? this.latitude);
+    final nextLongitude = clearGeo ? null : (longitude ?? this.longitude);
+    final nextPersonId = clearPeople ? null : (personId ?? this.personId);
+    final nextPersonIds = clearPeople
+        ? const <int>[]
+        : (personIds ?? this.personIds);
+    final nextPeople = clearPeople ? const <Person>[] : (people ?? this.people);
+    final nextPerson = clearPeople ? null : (person ?? this.person);
+    return TimelineEvent(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      description: description ?? this.description,
+      date: date ?? this.date,
+      startTime: startTime ?? this.startTime,
+      endTime: endTime ?? this.endTime,
+      location: location ?? this.location,
+      mediaType: mediaType ?? this.mediaType,
+      mediaUrl: mediaUrl ?? this.mediaUrl,
+      thumbnail: thumbnail ?? this.thumbnail,
+      mediaCaption: mediaCaption ?? this.mediaCaption,
+      tags: tags ?? this.tags,
+      isPublic: isPublic ?? this.isPublic,
+      isFavorite: isFavorite ?? this.isFavorite,
+      sortOrder: sortOrder ?? this.sortOrder,
+      createdAt: createdAt ?? this.createdAt,
+      personId: nextPersonId,
+      latitude: nextLatitude,
+      longitude: nextLongitude,
+      person: nextPerson,
+      personIds: nextPersonIds,
+      people: nextPeople,
+      recurring: recurring ?? this.recurring,
+      weatherData: weatherData ?? this.weatherData,
+      userId: userId ?? this.userId,
+      revealAt: revealAt ?? this.revealAt,
+      revealedAt: revealedAt ?? this.revealedAt,
+    );
+  }
 }

@@ -19,13 +19,21 @@ class HeatmapScreen extends ConsumerWidget {
     return AsyncValueView<Map<String, int>>(
       value: asyncContributions,
       onRetry: () => ref.refresh(contributionsProvider.future),
-      builder: (context, contributions) => ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-        children: [
-          _HeatmapCard(year: year, contributions: contributions),
-          const SizedBox(height: 16),
-          if (stats != null) _StatsCard(year: year, stats: stats),
-        ],
+      builder: (context, contributions) => RefreshIndicator(
+        onRefresh: () async {
+          ref.invalidate(contributionsProvider);
+          ref.invalidate(yearStatsProvider);
+          await ref.read(contributionsProvider.future);
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+          children: [
+            _HeatmapCard(year: year, contributions: contributions),
+            const SizedBox(height: 16),
+            if (stats != null) _StatsCard(year: year, stats: stats),
+          ],
+        ),
       ),
     );
   }
@@ -49,10 +57,15 @@ class _HeatmapCard extends StatelessWidget {
     final totalDays = DateTime(year, 12, 31).difference(first).inDays + 1;
     final leading = first.weekday - 1; // Monday-first grid
     final weeks = ((leading + totalDays) / 7).ceil();
-    final maxCount = contributions.values
-        .fold<int>(0, (best, value) => value > best ? value : best);
+    final maxCount = contributions.values.fold<int>(
+      0,
+      (best, value) => value > best ? value : best,
+    );
     final activeDays = contributions.values.where((v) => v > 0).length;
-    final total = contributions.values.fold<int>(0, (sum, value) => sum + value);
+    final total = contributions.values.fold<int>(
+      0,
+      (sum, value) => sum + value,
+    );
 
     return Card(
       child: Padding(
@@ -106,7 +119,9 @@ class _HeatmapCard extends StatelessWidget {
                       borderRadius: BorderRadius.circular(3),
                       color: step == 0
                           ? scheme.surfaceContainerHighest
-                          : scheme.primary.withValues(alpha: 0.25 + 0.75 * step),
+                          : scheme.primary.withValues(
+                              alpha: 0.25 + 0.75 * step,
+                            ),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -138,8 +153,7 @@ class _HeatmapCard extends StatelessWidget {
     final date = first.add(Duration(days: dayIndex));
     final key = format.format(date);
     final count = contributions[key] ?? 0;
-    final intensity =
-        count == 0 || maxCount == 0 ? 0.0 : count / maxCount;
+    final intensity = count == 0 || maxCount == 0 ? 0.0 : count / maxCount;
     return Tooltip(
       message: '$key: $count ${count == 1 ? 'memory' : 'memories'}',
       child: Container(
@@ -230,8 +244,9 @@ class _StatRow extends StatelessWidget {
           Expanded(child: Text(label, style: theme.textTheme.bodyMedium)),
           Text(
             value,
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),

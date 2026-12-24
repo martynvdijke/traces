@@ -80,6 +80,7 @@ class _TimelineFilterBarState extends ConsumerState<TimelineFilterBar> {
             textInputAction: TextInputAction.search,
             onChanged: _onQueryChanged,
             onSubmitted: (value) => controller.setQuery(value),
+            onTapOutside: (_) => FocusScope.of(context).unfocus(),
             decoration: InputDecoration(
               isDense: true,
               hintText: 'Search memories',
@@ -91,13 +92,11 @@ class _TimelineFilterBarState extends ConsumerState<TimelineFilterBar> {
                       onPressed: _clearQuery,
                     )
                   : null,
-              border:
-                  OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
           const SizedBox(height: 8),
           SizedBox(
-            height: 36,
+            height: 40,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
@@ -121,7 +120,8 @@ class _TimelineFilterBarState extends ConsumerState<TimelineFilterBar> {
                 ),
                 const SizedBox(width: 8),
                 _MenuChip(
-                  label: MediaCategory.fromWire(filter.mediaType)?.label ??
+                  label:
+                      MediaCategory.fromWire(filter.mediaType)?.label ??
                       'All types',
                   icon: Icons.perm_media_outlined,
                   selected: filter.mediaType != null,
@@ -131,8 +131,8 @@ class _TimelineFilterBarState extends ConsumerState<TimelineFilterBar> {
                       if (category.wireValue.isNotEmpty)
                         _Option(category.wireValue, category.label),
                   ],
-                  onSelected: (value) => controller
-                      .setMediaType(MediaCategory.fromWire(value)),
+                  onSelected: (value) =>
+                      controller.setMediaType(MediaCategory.fromWire(value)),
                 ),
                 const SizedBox(width: 8),
                 _MenuChip(
@@ -221,18 +221,19 @@ class _MenuChip extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return PopupMenuButton<String>(
       tooltip: label,
+      position: PopupMenuPosition.under,
       onSelected: onSelected,
       itemBuilder: (context) => [
         for (final option in options)
-          PopupMenuItem<String>(
-            value: option.value,
-            child: Text(option.label),
-          ),
+          PopupMenuItem<String>(value: option.value, child: Text(option.label)),
       ],
       child: Container(
+        alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: selected ? scheme.secondaryContainer : scheme.surfaceContainerHighest,
+          color: selected
+              ? scheme.secondaryContainer
+              : scheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(20),
         ),
         child: Row(
@@ -251,10 +252,10 @@ class _MenuChip extends StatelessWidget {
             Text(
               label,
               style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: selected
-                        ? scheme.onSecondaryContainer
-                        : scheme.onSurfaceVariant,
-                  ),
+                color: selected
+                    ? scheme.onSecondaryContainer
+                    : scheme.onSurfaceVariant,
+              ),
             ),
             Icon(
               Icons.arrow_drop_down,

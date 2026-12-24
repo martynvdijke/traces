@@ -13,6 +13,7 @@ import 'notifications/push_service.dart';
 import 'state/providers.dart';
 import 'telemetry/telemetry.dart';
 import 'theme.dart';
+import 'widgets/traces_logo.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -129,13 +130,12 @@ class SplashScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       body: Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.camera_roll_outlined, size: 64, color: scheme.primary),
+            const TracesLogo(size: 72),
             const SizedBox(height: 16),
             Text(
               'TRACES',

@@ -35,10 +35,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _signIn() async {
     FocusScope.of(context).unfocus();
-    await ref.read(authControllerProvider.notifier).signIn(
-          username: _username.text,
-          password: _password.text,
-        );
+    await ref
+        .read(authControllerProvider.notifier)
+        .signIn(username: _username.text, password: _password.text);
   }
 
   Future<void> _signInWithOidc() async {
@@ -67,7 +66,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             onPressed: auth.isBusy
                 ? null
                 : () =>
-                    ref.read(authControllerProvider.notifier).forgetServer(),
+                      ref.read(authControllerProvider.notifier).forgetServer(),
           ),
         ],
       ),
@@ -99,11 +98,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     key: const Key('login-username'),
                     controller: _username,
                     autocorrect: false,
+                    enableSuggestions: false,
+                    autofillHints: const [AutofillHints.username],
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
                       labelText: 'Username',
                       prefixIcon: Icon(Icons.person_outline),
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -115,7 +115,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     decoration: InputDecoration(
                       labelText: 'Password',
                       prefixIcon: const Icon(Icons.lock_outline),
-                      border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         icon: Icon(
                           _obscure ? Icons.visibility_off : Icons.visibility,
@@ -156,9 +155,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     Text(
                       'Explore the shared demo server with sample memories.',
                       textAlign: TextAlign.center,
-                      style: Theme.of(context)
-                          .textTheme
-                          .bodySmall
+                      style: Theme.of(context).textTheme.bodySmall
                           ?.copyWith(color: scheme.outline),
                     ),
                   ],
@@ -175,9 +172,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                   Text(
                     auth.serverUrl,
                     textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
+                    style: Theme.of(context).textTheme.bodySmall
                         ?.copyWith(color: scheme.outline),
                   ),
                 ],

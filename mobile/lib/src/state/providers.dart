@@ -22,8 +22,9 @@ export 'storage_providers.dart';
 
 // --- Auth & transport -------------------------------------------------------
 
-final authControllerProvider =
-    NotifierProvider<AuthController, AuthState>(AuthController.new);
+final authControllerProvider = NotifierProvider<AuthController, AuthState>(
+  AuthController.new,
+);
 
 /// The single [ApiClient] owned by [AuthController]. It is stable for the app
 /// lifetime; the session cookie is mutated in place on login/logout.
@@ -59,8 +60,9 @@ class SelectedYearController extends Notifier<int> {
   }
 }
 
-final selectedYearProvider =
-    NotifierProvider<SelectedYearController, int>(SelectedYearController.new);
+final selectedYearProvider = NotifierProvider<SelectedYearController, int>(
+  SelectedYearController.new,
+);
 
 class TimelineFilterController extends Notifier<EventFilter> {
   @override
@@ -82,8 +84,8 @@ class TimelineFilterController extends Notifier<EventFilter> {
 
   void setMediaType(MediaCategory? category) =>
       state = (category == null || category == MediaCategory.other)
-          ? state.copyWith(clearMediaType: true)
-          : state.copyWith(mediaType: category.wireValue);
+      ? state.copyWith(clearMediaType: true)
+      : state.copyWith(mediaType: category.wireValue);
 
   void toggleFavoritesOnly() =>
       state = state.copyWith(favoritesOnly: !state.favoritesOnly);
@@ -93,8 +95,8 @@ class TimelineFilterController extends Notifier<EventFilter> {
 
 final timelineFilterProvider =
     NotifierProvider<TimelineFilterController, EventFilter>(
-  TimelineFilterController.new,
-);
+      TimelineFilterController.new,
+    );
 
 bool hasActiveFilters(EventFilter filter) =>
     filter.hasQuery ||
@@ -141,6 +143,19 @@ final personEventsProvider = FutureProvider.family<PersonEvents, int>(
       ref.watch(personsRepositoryProvider).fetchPersonEvents(personId),
 );
 
+/// Invalidates every provider that can change after a memory is created,
+/// edited, deleted, or toggled. Used by the edit/capture flows and refresh.
+void invalidateEventData(WidgetRef ref) {
+  ref.invalidate(timelineProvider);
+  ref.invalidate(mapDataProvider);
+  ref.invalidate(contributionsProvider);
+  ref.invalidate(tagsProvider);
+  ref.invalidate(yearStatsProvider);
+  ref.invalidate(personsProvider);
+  ref.invalidate(compareProvider);
+  ref.invalidate(personEventsProvider);
+}
+
 // --- Multi-year comparison --------------------------------------------------
 
 class CompareSelection {
@@ -149,7 +164,8 @@ class CompareSelection {
   final int leftYear;
   final int rightYear;
 
-  CompareSelection copyWith({int? leftYear, int? rightYear}) => CompareSelection(
+  CompareSelection copyWith({int? leftYear, int? rightYear}) =>
+      CompareSelection(
         leftYear: leftYear ?? this.leftYear,
         rightYear: rightYear ?? this.rightYear,
       );
@@ -165,12 +181,17 @@ class CompareYearsController extends Notifier<CompareSelection> {
   void setLeftYear(int year) => state = state.copyWith(leftYear: year);
 
   void setRightYear(int year) => state = state.copyWith(rightYear: year);
+
+  void swap() => state = CompareSelection(
+    leftYear: state.rightYear,
+    rightYear: state.leftYear,
+  );
 }
 
 final compareYearsProvider =
     NotifierProvider<CompareYearsController, CompareSelection>(
-  CompareYearsController.new,
-);
+      CompareYearsController.new,
+    );
 
 /// Two [WrappedSummary]s: index 0 = left year, index 1 = right year.
 final compareProvider = FutureProvider<List<WrappedSummary>>((ref) async {

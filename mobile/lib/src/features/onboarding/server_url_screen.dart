@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config.dart';
 import '../../state/providers.dart';
+import '../../widgets/traces_logo.dart';
 
 /// First-run onboarding: enter the self-hosted TRACES server address.
 class ServerUrlScreen extends ConsumerStatefulWidget {
@@ -53,14 +54,12 @@ class _ServerUrlScreenState extends ConsumerState<ServerUrlScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Icon(Icons.camera_roll_outlined, size: 64, color: scheme.primary),
+                  const Center(child: TracesLogo(size: 72)),
                   const SizedBox(height: 16),
                   Text(
                     'TRACES',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineMedium
+                    style: Theme.of(context).textTheme.headlineMedium
                         ?.copyWith(letterSpacing: 4),
                   ),
                   const SizedBox(height: 8),
@@ -82,16 +81,12 @@ class _ServerUrlScreenState extends ConsumerState<ServerUrlScreen> {
                       labelText: 'Server address',
                       hintText: 'https://traces.example.com',
                       prefixIcon: Icon(Icons.dns_outlined),
-                      border: OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _connect(),
                   ),
                   if (auth.hasError) ...[
                     const SizedBox(height: 12),
-                    Text(
-                      auth.error!,
-                      style: TextStyle(color: scheme.error),
-                    ),
+                    Text(auth.error!, style: TextStyle(color: scheme.error)),
                   ],
                   const SizedBox(height: 20),
                   FilledButton.icon(

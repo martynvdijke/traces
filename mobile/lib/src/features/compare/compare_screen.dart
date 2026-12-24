@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
 import '../../data/models/wrapped_summary.dart';
 import '../../state/providers.dart';
@@ -24,80 +25,96 @@ class CompareScreen extends ConsumerWidget {
       builder: (context, summaries) {
         final left = summaries[0];
         final right = summaries[1];
-        return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _YearPicker(
-                    label: 'Year A',
-                    year: selection.leftYear,
-                    years: years,
-                    onSelected: (year) => ref
-                        .read(compareYearsProvider.notifier)
-                        .setLeftYear(year),
+        return RefreshIndicator(
+          onRefresh: () async {
+            ref.invalidate(compareProvider);
+            await ref.read(compareProvider.future);
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _YearPicker(
+                      label: 'Year A',
+                      year: selection.leftYear,
+                      years: years,
+                      onSelected: (year) => ref
+                          .read(compareYearsProvider.notifier)
+                          .setLeftYear(year),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _YearPicker(
-                    label: 'Year B',
-                    year: selection.rightYear,
-                    years: years,
-                    onSelected: (year) => ref
-                        .read(compareYearsProvider.notifier)
-                        .setRightYear(year),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: IconButton(
+                      key: const Key('compare-swap'),
+                      tooltip: 'Swap years',
+                      icon: const Icon(Icons.swap_horiz),
+                      onPressed: () =>
+                          ref.read(compareYearsProvider.notifier).swap(),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            _HeaderRow(leftYear: left.year, rightYear: right.year),
-            _CompareRow(
-              label: 'Memories',
-              left: left.totalEvents,
-              right: right.totalEvents,
-            ),
-            _CompareRow(
-              label: 'Media uploaded',
-              left: left.totalMedia,
-              right: right.totalMedia,
-            ),
-            _CompareRow(
-              label: 'Favourites',
-              left: left.favoriteCount,
-              right: right.favoriteCount,
-            ),
-            _CompareRow(
-              label: 'Longest streak (days)',
-              left: left.longestStreak,
-              right: right.longestStreak,
-            ),
-            _CompareRow(
-              label: 'Busiest month',
-              left: left.busiestMonthCount,
-              right: right.busiestMonthCount,
-              leftNote: left.busiestMonth,
-              rightNote: right.busiestMonth,
-            ),
-            const SizedBox(height: 20),
-            _HighlightCard(
-              title: 'Most memorable',
-              leftNote: left.topEvent,
-              leftDetail: left.topEventDate,
-              rightNote: right.topEvent,
-              rightDetail: right.topEventDate,
-            ),
-            const SizedBox(height: 12),
-            _HighlightCard(
-              title: 'Most tagged memory',
-              leftNote: left.mostTagsTitle,
-              leftDetail: '${left.mostTagsCount} tags',
-              rightNote: right.mostTagsTitle,
-              rightDetail: '${right.mostTagsCount} tags',
-            ),
-          ],
+                  Expanded(
+                    child: _YearPicker(
+                      label: 'Year B',
+                      year: selection.rightYear,
+                      years: years,
+                      onSelected: (year) => ref
+                          .read(compareYearsProvider.notifier)
+                          .setRightYear(year),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+              _HeaderRow(leftYear: left.year, rightYear: right.year),
+              _CompareRow(
+                label: 'Memories',
+                left: left.totalEvents,
+                right: right.totalEvents,
+              ),
+              _CompareRow(
+                label: 'Media uploaded',
+                left: left.totalMedia,
+                right: right.totalMedia,
+              ),
+              _CompareRow(
+                label: 'Favourites',
+                left: left.favoriteCount,
+                right: right.favoriteCount,
+              ),
+              _CompareRow(
+                label: 'Longest streak (days)',
+                left: left.longestStreak,
+                right: right.longestStreak,
+              ),
+              _CompareRow(
+                label: 'Busiest month',
+                left: left.busiestMonthCount,
+                right: right.busiestMonthCount,
+                leftNote: left.busiestMonth,
+                rightNote: right.busiestMonth,
+              ),
+              const SizedBox(height: 20),
+              _HighlightCard(
+                title: 'Most memorable',
+                leftNote: left.topEvent,
+                leftDetail: left.topEventDate,
+                rightNote: right.topEvent,
+                rightDetail: right.topEventDate,
+              ),
+              const SizedBox(height: 12),
+              _HighlightCard(
+                title: 'Most tagged memory',
+                leftNote: left.mostTagsTitle,
+                leftDetail: '${left.mostTagsCount} tags',
+                rightNote: right.mostTagsTitle,
+                rightDetail: '${right.mostTagsCount} tags',
+              ),
+            ],
+          ),
         );
       },
     );
@@ -121,16 +138,14 @@ class _YearPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return PopupMenuButton<int>(
+      tooltip: label,
       onSelected: onSelected,
       itemBuilder: (context) => [
         for (final option in years)
           PopupMenuItem<int>(value: option, child: Text('$option')),
       ],
       child: InputDecorator(
-        decoration: const InputDecoration(
-          border: OutlineInputBorder(),
-          isDense: true,
-        ),
+        decoration: const InputDecoration(isDense: true),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -196,8 +211,10 @@ class _CompareRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final style = theme.textTheme.titleSmall
-        ?.copyWith(fontWeight: FontWeight.w600);
+    final style = theme.textTheme.titleSmall?.copyWith(
+      fontWeight: FontWeight.w600,
+    );
+    final number = NumberFormat.decimalPattern();
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
@@ -219,11 +236,19 @@ class _CompareRow extends StatelessWidget {
           ),
           Expanded(
             flex: 2,
-            child: Text('$left', textAlign: TextAlign.end, style: style),
+            child: Text(
+              number.format(left),
+              textAlign: TextAlign.end,
+              style: style,
+            ),
           ),
           Expanded(
             flex: 2,
-            child: Text('$right', textAlign: TextAlign.end, style: style),
+            child: Text(
+              number.format(right),
+              textAlign: TextAlign.end,
+              style: style,
+            ),
           ),
           Expanded(
             flex: 2,
@@ -251,15 +276,18 @@ class _Delta extends StatelessWidget {
     }
     final up = delta > 0;
     final color = up ? scheme.tertiary : scheme.error;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Text(
-        '${up ? '+' : ''}$delta',
-        style: TextStyle(color: color, fontSize: 12),
+    return Semantics(
+      label: up ? 'up $delta' : 'down ${delta.abs()}',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          '${up ? '+' : ''}$delta',
+          style: TextStyle(color: color, fontSize: 12),
+        ),
       ),
     );
   }
@@ -295,17 +323,11 @@ class _HighlightCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: _Highlight(
-                    note: leftNote,
-                    detail: leftDetail,
-                  ),
+                  child: _Highlight(note: leftNote, detail: leftDetail),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _Highlight(
-                    note: rightNote,
-                    detail: rightDetail,
-                  ),
+                  child: _Highlight(note: rightNote, detail: rightDetail),
                 ),
               ],
             ),

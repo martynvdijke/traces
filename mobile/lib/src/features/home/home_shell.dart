@@ -30,16 +30,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     'Compare',
   ];
 
-  void _refreshAll() {
-    ref.invalidate(timelineProvider);
-    ref.invalidate(mapDataProvider);
-    ref.invalidate(contributionsProvider);
-    ref.invalidate(tagsProvider);
-    ref.invalidate(yearStatsProvider);
-    ref.invalidate(personsProvider);
-    ref.invalidate(compareProvider);
-    ref.invalidate(personEventsProvider);
-  }
+  void _refreshAll() => invalidateEventData(ref);
 
   Future<void> _signOut() async {
     // Drop this device's push registration before the session that owns it.

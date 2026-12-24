@@ -18,7 +18,8 @@ class TimelineScreen extends ConsumerWidget {
     final asyncEvents = ref.watch(timelineProvider);
     final baseUrl = ref.watch(authControllerProvider).serverUrl;
     final filter = ref.watch(timelineFilterProvider);
-    final mediaItems = asyncEvents.value
+    final mediaItems =
+        asyncEvents.value
             ?.where((event) => event.hasMedia)
             .toList(growable: false) ??
         const <TimelineEvent>[];
@@ -30,19 +31,27 @@ class TimelineScreen extends ConsumerWidget {
           child: RefreshIndicator(
             onRefresh: () async {
               ref.invalidate(timelineProvider);
+              ref.invalidate(tagsProvider);
               await ref.read(timelineProvider.future);
             },
             child: AsyncValueView<List<TimelineEvent>>(
               value: asyncEvents,
               onRetry: () => ref.refresh(timelineProvider.future),
               isEmpty: (events) => events.isEmpty,
-              empty: EmptyView(
-                message: hasActiveFilters(filter)
-                    ? 'No memories match these filters'
-                    : 'No memories yet — capture one!',
+              empty: RefreshableFill(
+                child: EmptyView(
+                  icon: hasActiveFilters(filter)
+                      ? Icons.filter_alt_off_outlined
+                      : Icons.photo_camera_back_outlined,
+                  message: hasActiveFilters(filter)
+                      ? 'No memories match these filters'
+                      : 'No memories yet — capture one!',
+                ),
               ),
               builder: (context, events) => ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: const EdgeInsets.only(bottom: 96),
                 itemCount: events.length,
                 itemBuilder: (context, index) {
@@ -51,12 +60,13 @@ class TimelineScreen extends ConsumerWidget {
                     event: event,
                     onOpenMedia: event.hasMedia
                         ? () => MediaLightbox.show(
-                              context,
-                              items: mediaItems,
-                              initialIndex: mediaItems
-                                  .indexWhere((item) => item.id == event.id),
-                              baseUrl: baseUrl,
-                            )
+                            context,
+                            items: mediaItems,
+                            initialIndex: mediaItems.indexWhere(
+                              (item) => item.id == event.id,
+                            ),
+                            baseUrl: baseUrl,
+                          )
                         : null,
                     onPersonTap: (person) => Navigator.of(context).push(
                       MaterialPageRoute<void>(

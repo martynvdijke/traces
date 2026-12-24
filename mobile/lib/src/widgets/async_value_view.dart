@@ -32,12 +32,13 @@ class AsyncValueView<T> extends StatelessWidget {
       return builder(context, data);
     }
     if (current.hasError) {
-      return ErrorRetryView(
-        message: '${current.error}',
-        onRetry: onRetry,
-      );
+      return ErrorRetryView(message: '${current.error}', onRetry: onRetry);
     }
-    return loading ?? const Center(child: CircularProgressIndicator());
+    return loading ??
+        Semantics(
+          label: 'Loading',
+          child: const Center(child: CircularProgressIndicator()),
+        );
   }
 }
 
@@ -81,9 +82,14 @@ class ErrorRetryView extends StatelessWidget {
 
 /// Neutral "nothing here yet" state.
 class EmptyView extends StatelessWidget {
-  const EmptyView({super.key, this.message = 'Nothing to show yet'});
+  const EmptyView({
+    super.key,
+    this.message = 'Nothing to show yet',
+    this.icon = Icons.inbox_outlined,
+  });
 
   final String message;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -94,17 +100,36 @@ class EmptyView extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.inbox_outlined, size: 48, color: scheme.outline),
+            Icon(icon, size: 48, color: scheme.outline),
             const SizedBox(height: 12),
             Text(
               message,
               textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
+              style: Theme.of(context).textTheme.bodyMedium
                   ?.copyWith(color: scheme.outline),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Makes an empty or error message fill the viewport and stay scrollable, so
+/// a surrounding [RefreshIndicator] can still be pulled.
+class RefreshableFill extends StatelessWidget {
+  const RefreshableFill({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(child: child),
         ),
       ),
     );

@@ -562,7 +562,6 @@ class _DeleteAccountDialogState extends ConsumerState<_DeleteAccountDialog> {
               onChanged: (_) => setState(() {}),
               decoration: const InputDecoration(
                 labelText: 'Type DELETE to confirm',
-                border: OutlineInputBorder(),
               ),
             ),
             if (_error != null) ...[
