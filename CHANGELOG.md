@@ -1,3 +1,10 @@
+## [2.11.9](https://github.com/martynvdijke/traces/compare/v2.11.8...v2.11.9) (2026-12-24)
+
+
+### Bug Fixes
+
+* **web:** correct account deletion guidance and signed-in delete state ([58220e7](https://github.com/martynvdijke/traces/commit/58220e74d69fff2f5d5dde47febb778bdec16140))
+
 ## [2.11.8](https://github.com/martynvdijke/traces/compare/v2.11.7...v2.11.8) (2026-12-23)
 
 
