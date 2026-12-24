@@ -55,6 +55,7 @@ import (
 	"traces/internal/httpx"
 	"traces/internal/integrations"
 	"traces/internal/logging"
+	"traces/internal/mcp"
 	"traces/internal/media"
 	"traces/internal/models"
 	"traces/internal/telemetry"
@@ -264,7 +265,7 @@ func main() {
 		if c.Request.TLS != nil {
 			c.Header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 		}
-		if c.Request.Method == "POST" || c.Request.Method == "PUT" {
+		if (c.Request.Method == "POST" || c.Request.Method == "PUT") && c.Request.URL.Path != "/api/mcp" {
 			if !strings.Contains(c.Request.Header.Get("Content-Type"), "multipart/form-data") {
 				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
 			}
@@ -408,6 +409,11 @@ func main() {
 			auth.GET("/logs/sources", authSvc.RequireAdmin(), logService.HandleGetLogSources)
 		}
 	}
+
+	// Read-only MCP server (Streamable HTTP, JSON-RPC 2.0). Registered outside
+	// the session/CSRF group before static SPA routes; bearer-only auth.
+	mcpSvc := mcp.New(db)
+	r.Any("/api/mcp", mcpSvc.AuthMiddleware(), mcpSvc.Handle)
 
 	adminHTMX := r.Group("/api/admin")
 	adminHTMX.Use(authSvc.AuthMiddlewareGin(), authSvc.CSRFMiddleware())

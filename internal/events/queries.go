@@ -25,10 +25,15 @@ type EventFilters struct {
 	UserID    string
 	Query     string
 	Sort      string
-	Limit     int
-	Skip      int
-	IDs       []int // specific event IDs for share/public queries
-	UseFTS    bool  // use full-text search when Query is set
+	DateFrom  string // inclusive YYYY-MM-DD lower bound on event_date
+	DateTo    string // inclusive YYYY-MM-DD upper bound on event_date
+	// VisibilityUserID, when set, restricts results to events the owner may
+	// see: their own events plus events marked public. Nil means admin scope.
+	VisibilityUserID *int64
+	Limit            int
+	Skip             int
+	IDs              []int // specific event IDs for share/public queries
+	UseFTS           bool  // use full-text search when Query is set
 }
 
 // ---- Event query builder ----
@@ -116,6 +121,18 @@ func AppendEventFilters(query string, args []any, f EventFilters) (string, []any
 		query += " AND (e.title LIKE ? OR e.description LIKE ? OR e.location LIKE ? OR p.name LIKE ?)"
 		like := "%" + f.Query + "%"
 		args = append(args, like, like, like, like)
+	}
+	if f.DateFrom != "" {
+		query += " AND e.event_date >= ?"
+		args = append(args, f.DateFrom)
+	}
+	if f.DateTo != "" {
+		query += " AND e.event_date <= ?"
+		args = append(args, f.DateTo)
+	}
+	if f.VisibilityUserID != nil {
+		query += " AND (e.is_public = 1 OR COALESCE(e.user_id, 0) = ?)"
+		args = append(args, *f.VisibilityUserID)
 	}
 	return query, args
 }
