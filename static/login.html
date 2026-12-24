@@ -391,7 +391,7 @@
                 <i class="fa-solid fa-sign-in-alt me-2" aria-hidden="true"></i> Sign In
             </button>
         </form>
-        <p style="text-align:center;margin-top:1rem;font-size:0.85rem"><a href="#" id="forgot-link">Forgot password?</a></p>
+        <p style="text-align:center;margin-top:1rem;font-size:0.85rem"><a href="#" id="forgot-link" aria-expanded="false" aria-controls="forgot-section">Forgot password?</a></p>
         <div id="forgot-section" class="d-none" style="margin-top:1rem">
             <div id="forgot-msg" class="alert d-none" role="alert"></div>
             <form id="forgot-form">
@@ -425,7 +425,7 @@
       document.addEventListener('DOMContentLoaded',function(){var t=document.documentElement.getAttribute('data-theme');document.getElementById('theme-icon').className=t==='dark'?'fa-solid fa-sun':'fa-solid fa-moon'});
     </script>
     <script>
-    document.getElementById('forgot-link')?.addEventListener('click', function(e){e.preventDefault();document.getElementById('forgot-section').classList.toggle('d-none')});
+    document.getElementById('forgot-link')?.addEventListener('click', function(e){e.preventDefault();var s=document.getElementById('forgot-section');var open=s.classList.toggle('d-none')===false;this.setAttribute('aria-expanded',open?'true':'false');if(open){document.getElementById('forgot-email').focus();}});
     document.getElementById('forgot-form')?.addEventListener('submit', async function(e){
       e.preventDefault();
       const fd=new FormData(e.target);

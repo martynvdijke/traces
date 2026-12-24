@@ -4,6 +4,8 @@ declare const L: any;
 import { escapeHtml, getMediaIcon, formatBytes } from "./shared/format.js";
 import { ensureCSRF, csrfHeaders } from "./shared/api.js";
 import { loadAnalytics } from "./shared/analytics.js";
+import { LocationPicker, validateCoordinates, eventCoords, getCurrentPosition, reverseGeocode } from "./shared/location.js";
+import { buildEventSavePayload } from "./shared/eventSave.js";
 
 let events: any[] = [];
 let persons: any[] = [];
@@ -12,12 +14,15 @@ let filteredEvents: any[] = [];
 let selectedEventPersonIds: number[] = [];
 const eventModal = new bootstrap.Modal(document.getElementById('eventModal'));
 const personModal = new bootstrap.Modal(document.getElementById('personModal'));
-let locationMap: any = null;
-let locationMarker: any = null;
+let locationPicker: LocationPicker | null = null;
+let editingEvent: any = null;
+let savingEvent = false;
+let locatingEvent = false;
 let searchTimeout: any = null;
 let viewingPersonId: number | null = null;
 let milestonePersonId: number | null = null;
 let eventPhotoUrl = '';
+let eventThumbnailUrl = '';
 let locationSuggestion = '';
 function setupDropZone(
   zone: HTMLElement | null,
@@ -56,7 +61,60 @@ function setupDropZone(
   });
 }
 
+type AdminTheme = 'light' | 'dark';
+
+function setAdminTheme(theme: AdminTheme): void {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('theme', theme);
+  const btn = document.getElementById('admin-theme-toggle');
+  if (btn) {
+    btn.setAttribute('aria-pressed', theme === 'dark' ? 'true' : 'false');
+    const icon = btn.querySelector('i');
+    if (icon) icon.className = theme === 'dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+  }
+}
+
+function toggleAdminTheme(): void {
+  const current = (document.documentElement.getAttribute('data-theme') || 'light') as AdminTheme;
+  setAdminTheme(current === 'dark' ? 'light' : 'dark');
+}
+
+function initAdminTheme(): void {
+  const current = (document.documentElement.getAttribute('data-theme') || 'light') as AdminTheme;
+  setAdminTheme(current);
+}
+
+function showAdminToast(message: string, kind: 'success' | 'error' | 'info' = 'info'): void {
+  const container = document.getElementById('admin-toast-container');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = 'app-toast app-toast-' + kind;
+  toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  const icon = document.createElement('i');
+  icon.className = kind === 'error'
+    ? 'fa-solid fa-triangle-exclamation'
+    : kind === 'success'
+      ? 'fa-solid fa-circle-check'
+      : 'fa-solid fa-circle-info';
+  icon.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.className = 'app-toast-msg';
+  text.textContent = message;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'app-toast-close';
+  close.setAttribute('aria-label', 'Dismiss notification');
+  close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+  close.addEventListener('click', () => toast.remove());
+  toast.appendChild(icon);
+  toast.appendChild(text);
+  toast.appendChild(close);
+  container.appendChild(toast);
+  window.setTimeout(() => toast.remove(), kind === 'error' ? 8000 : 4500);
+}
+
 async function init(): Promise<void> {
+  initAdminTheme();
   await ensureCSRF();
   populateYearFilter();
   await loadEvents();
@@ -229,17 +287,18 @@ function renderEventList(): void {
       : '<span class="text-muted">—</span>';
     const favIcon = e.is_favorite ? 'fa-solid fa-star text-warning' : 'fa-regular fa-star';
     const attribution = getUserAttribution(e.user_id);
+    const safeTitle = escapeHtml(e.title);
     return `<tr class="animate-in ${e.is_favorite ? 'table-active' : ''}">
-      <td class="ps-3 text-center"><input type="checkbox" class="event-select-cb" value="${e.id}" onchange="updateBatchButton()"></td>
+      <td class="ps-3 text-center"><input type="checkbox" class="event-select-cb" value="${e.id}" onchange="updateBatchButton()" aria-label="Select event: ${safeTitle}"></td>
       <td class="ps-1 fw-bold font-monospace" style="font-size:0.85rem">${e.date}</td>
-      <td><div class="event-title-wrap"><span class="fw-medium event-title-text">${escapeHtml(e.title)}</span>${capsuleBadgeHtml(e)}</div>${attribution ? '<div class="text-muted small">' + attribution + '</div>' : ''}</td>
-      <td>${e.location ? '<i class="fa-solid fa-location-dot me-1 text-muted" style="font-size:0.7rem"></i>' + escapeHtml(e.location) : '<span class="text-muted">—</span>'}</td>
+      <td><div class="event-title-wrap"><span class="fw-medium event-title-text">${safeTitle}</span>${capsuleBadgeHtml(e)}</div>${attribution ? '<div class="text-muted small">' + attribution + '</div>' : ''}</td>
+      <td>${e.location ? '<i class="fa-solid fa-location-dot me-1 text-muted" style="font-size:0.7rem"></i>' + escapeHtml(e.location) : '<span class="text-muted">—</span>'}${e.latitude !== undefined && e.latitude !== null && e.longitude !== undefined && e.longitude !== null ? ' <i class="fa-solid fa-map-pin ms-1 text-primary" style="font-size:0.7rem" title="Has a map pin"></i>' : ''}</td>
       <td>${peopleHtml}</td>
       <td>${e.media_url ? '<span class="media-type-badge ' + e.media_type + '"><i class="' + getMediaIcon(e.media_type) + ' me-1"></i>' + e.media_type + '</span>' : '<span class="text-muted">—</span>'}</td>
-      <td class="text-center"><i class="${favIcon}" style="cursor:pointer" onclick="toggleFav(${e.id})" title="Toggle favorite"></i></td>
+      <td class="text-center"><button type="button" class="event-fav-btn" onclick="toggleFav(${e.id})" title="${e.is_favorite ? 'Unfavorite' : 'Favorite'}" aria-label="${e.is_favorite ? 'Remove from favorites' : 'Add to favorites'}: ${safeTitle}" aria-pressed="${e.is_favorite ? 'true' : 'false'}"><i class="${favIcon}" aria-hidden="true"></i></button></td>
       <td class="text-end pe-3">
-        <button class="btn btn-sm btn-outline-primary me-1" onclick="editEvent(${e.id})" title="Edit"><i class="fa-solid fa-pen"></i></button>
-        <button class="btn btn-sm btn-outline-danger" onclick="deleteEvent(${e.id})" title="Delete"><i class="fa-solid fa-trash"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-primary me-1" onclick="editEvent(${e.id})" title="Edit" aria-label="Edit event: ${safeTitle}"><i class="fa-solid fa-pen" aria-hidden="true"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteEvent(${e.id})" title="Delete" aria-label="Delete event: ${safeTitle}"><i class="fa-solid fa-trash" aria-hidden="true"></i></button>
       </td>
     </tr>`;
   }).join('');
@@ -399,47 +458,73 @@ async function filterPersonSelect(): Promise<void> {
   }, 120);
 }
 
-function initLocationMap(): void {
-  locationMap = L.map('location-map').setView([40.7128, -74.0060], 5);
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(locationMap);
-  locationMap.on('click', (e: any) => setMapMarker(e.latlng.lat, e.latlng.lng));
+function ensureLocationPicker(): LocationPicker {
+  if (locationPicker) return locationPicker;
+  locationPicker = new LocationPicker({
+    mapId: 'location-map',
+    latInputId: 'event-latitude',
+    lngInputId: 'event-longitude',
+    hintId: 'event-location-hint',
+    hintText: 'Click the map to drop a pin, drag it to adjust, or type coordinates.',
+    onChange: () => {
+      markFieldInvalid(document.getElementById('event-latitude'), false);
+      markFieldInvalid(document.getElementById('event-longitude'), false);
+    }
+  });
+  return locationPicker;
 }
 
-function setMapMarker(lat: number, lng: number): void {
-  (document.getElementById('event-latitude') as HTMLInputElement).value = lat.toFixed(6);
-  (document.getElementById('event-longitude') as HTMLInputElement).value = lng.toFixed(6);
-  if (!locationMap) return;
-  if (locationMarker) locationMap.removeLayer(locationMarker);
-  locationMarker = L.marker([lat, lng]).addTo(locationMap);
-  locationMap.setView([lat, lng], 13);
+function showLocationPickerMessage(message: string, kind: 'muted' | 'error' | 'success' = 'muted'): void {
+  locationPicker?.setHint(message, kind);
+  const errorEl = document.getElementById('event-location-error');
+  if (errorEl) {
+    if (kind === 'error') {
+      errorEl.textContent = message;
+      errorEl.style.display = '';
+    } else {
+      errorEl.textContent = '';
+      errorEl.style.display = 'none';
+    }
+  }
 }
 
-function useMyLocation(): void {
-  if (!navigator.geolocation) { alert('Geolocation not supported'); return; }
-  (document.getElementById('event-location') as HTMLInputElement).placeholder = 'Detecting...';
-  navigator.geolocation.getCurrentPosition(
-    async (pos) => {
-      const lat = pos.coords.latitude;
-      const lng = pos.coords.longitude;
-      (document.getElementById('event-latitude') as HTMLInputElement).value = lat.toFixed(6);
-      (document.getElementById('event-longitude') as HTMLInputElement).value = lng.toFixed(6);
-      setMapMarker(lat, lng);
-      try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`,
-          { headers: { 'Accept-Language': 'en' } }
-        );
-        const data = await res.json();
-        if (data.display_name && !(document.getElementById('event-location') as HTMLInputElement).value) {
-          const parts = data.display_name.split(',');
-          (document.getElementById('event-location') as HTMLInputElement).value = parts.slice(0, 3).join(',').trim();
-        }
-      } catch (e) { }
-      (document.getElementById('event-location') as HTMLInputElement).placeholder = 'Type to search...';
-    },
-    (err) => { alert('Location failed: ' + err.message); (document.getElementById('event-location') as HTMLInputElement).placeholder = 'Type to search...'; },
-    { enableHighAccuracy: true, timeout: 10000 }
-  );
+async function useMyLocation(): Promise<void> {
+  if (locatingEvent) return;
+  locatingEvent = true;
+  const btn = document.getElementById('event-use-location-btn') as HTMLButtonElement | null;
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1" aria-hidden="true"></i>Locating…';
+  }
+  const picker = ensureLocationPicker();
+  showLocationPickerMessage('Looking for your location…');
+  try {
+    const pos = await getCurrentPosition();
+    picker.setCoords(pos.lat, pos.lng, { zoom: 14 });
+    const locationInput = document.getElementById('event-location') as HTMLInputElement | null;
+    if (locationInput && !locationInput.value.trim()) {
+      const place = await reverseGeocode(pos.lat, pos.lng);
+      if (place) locationInput.value = place;
+    }
+    showLocationPickerMessage('Pinned at your current location. Drag the pin to adjust.', 'success');
+  } catch (err) {
+    showLocationPickerMessage((err as Error).message || 'Could not determine your location.', 'error');
+  } finally {
+    locatingEvent = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  }
+}
+
+function clearEventLocation(): void {
+  const picker = ensureLocationPicker();
+  picker.clear();
+  showLocationPickerMessage('Pin cleared. The place name is kept — clear it too if you like.', 'muted');
+  const latInput = document.getElementById('event-latitude') as HTMLInputElement | null;
+  if (latInput) latInput.focus();
 }
 
 function initAutocomplete(inputId: string, dropdownId: string, field: string): void {
@@ -717,6 +802,13 @@ function hideEventFormError(): void {
   }
   markFieldInvalid(document.getElementById('event-title'), false);
   markFieldInvalid(document.getElementById('event-seal-at'), false);
+  markFieldInvalid(document.getElementById('event-latitude'), false);
+  markFieldInvalid(document.getElementById('event-longitude'), false);
+  const coordError = document.getElementById('event-location-error');
+  if (coordError) {
+    coordError.textContent = '';
+    coordError.style.display = 'none';
+  }
 }
 
 function markFieldInvalid(el: HTMLElement | null, invalid: boolean): void {
@@ -745,7 +837,9 @@ async function loadCapsuleNote(): Promise<void> {
 }
 
 function openEventModal(event?: any): void {
-  if (!locationMap) initLocationMap();
+  editingEvent = event || null;
+  eventPhotoUrl = '';
+  eventThumbnailUrl = '';
   (document.getElementById('event-form') as HTMLFormElement).reset();
   (document.getElementById('event-id') as HTMLInputElement).value = '0';
   document.getElementById('eventModalLabel')!.textContent = 'Add Event';
@@ -755,6 +849,15 @@ function openEventModal(event?: any): void {
   setEventPeople([]);
   resetSealFields();
   hideEventFormError();
+  const picker = ensureLocationPicker();
+  picker.resetHint();
+  picker.ensureMap();
+  picker.clear({ keepView: false });
+  const saveBtn = document.getElementById('event-save-btn') as HTMLButtonElement | null;
+  if (saveBtn) {
+    saveBtn.disabled = false;
+    saveBtn.innerHTML = '<i class="fa-solid fa-check me-1" aria-hidden="true"></i>Save Event';
+  }
 
   if (event) {
     document.getElementById('eventModalLabel')!.textContent = 'Edit Event';
@@ -791,10 +894,9 @@ function openEventModal(event?: any): void {
     (document.getElementById('event-tags-hidden') as HTMLInputElement).value = event.tags || '';
     selectedTags = event.tags ? event.tags.split(',').map((t: string) => t.trim()).filter((t: string) => t) : [];
     renderTags();
-    (document.getElementById('event-latitude') as HTMLInputElement).value = event.latitude || '';
-    (document.getElementById('event-longitude') as HTMLInputElement).value = event.longitude || '';
     if (event.media_url) {
       eventPhotoUrl = event.media_url;
+      eventThumbnailUrl = event.thumbnail || '';
       (document.getElementById('event-media-type') as HTMLSelectElement).value = event.media_type || 'image';
       document.getElementById('event-upload-zone')!.style.display = 'none';
       document.getElementById('event-media-preview')!.style.display = 'block';
@@ -809,8 +911,7 @@ function openEventModal(event?: any): void {
     } else {
       clearEventMedia();
     }
-    if (event.latitude && event.longitude) setMapMarker(event.latitude, event.longitude);
-    else { if (locationMarker) locationMap.removeLayer(locationMarker); locationMarker = null; locationMap.setView([40.7128, -74.0060], 5); }
+    picker.loadCoords(eventCoords(event));
 
     const revealAt = typeof event.reveal_at === 'string' ? event.reveal_at : '';
     const revealedAt = typeof event.revealed_at === 'string' ? event.revealed_at : '';
@@ -831,13 +932,9 @@ function openEventModal(event?: any): void {
         if (note) note.textContent = 'This capsule opened on ' + formatSealDateTime(openedDate) + '. Saving keeps the event visible.';
       }
     }
-  } else {
-    if (locationMarker && locationMap) locationMap.removeLayer(locationMarker);
-    locationMarker = null;
-    if (locationMap) locationMap.setView([40.7128, -74.0060], 5);
   }
   eventModal.show();
-  setTimeout(() => { if (locationMap) locationMap.invalidateSize(); }, 200);
+  setTimeout(() => picker.invalidate(), 120);
 }
 
 function editEvent(id: number): void {
@@ -846,15 +943,22 @@ function editEvent(id: number): void {
 }
 
 async function deleteEvent(id: number): Promise<void> {
-  if (!confirm('Delete this event?')) return;
-  await ensureCSRF();
-  await fetch('/api/events?id=' + id, { method: 'DELETE', headers: csrfHeaders() });
-  if (viewingPersonId) clearPersonFilter();
-  await loadEvents();
+  if (!confirm('Move this event to the trash?')) return;
+  try {
+    await ensureCSRF();
+    const res = await fetch('/api/events?id=' + id, { method: 'DELETE', headers: csrfHeaders() });
+    if (!res.ok) throw new Error('delete failed');
+    if (viewingPersonId) clearPersonFilter();
+    await loadEvents();
+    showAdminToast('Event moved to trash.', 'success');
+  } catch (_) {
+    showAdminToast('Could not delete this event. Please try again.', 'error');
+  }
 }
 
 document.getElementById('event-form')!.addEventListener('submit', async (e) => {
   e.preventDefault();
+  if (savingEvent) return;
   await ensureCSRF();
   hideEventFormError();
   const titleInput = document.getElementById('event-title') as HTMLInputElement | null;
@@ -891,10 +995,29 @@ document.getElementById('event-form')!.addEventListener('submit', async (e) => {
     }
   }
 
+  const latInput = document.getElementById('event-latitude') as HTMLInputElement | null;
+  const lngInput = document.getElementById('event-longitude') as HTMLInputElement | null;
+  const coordResult = validateCoordinates(latInput?.value || '', lngInput?.value || '');
+  if (!coordResult.ok) {
+    markFieldInvalid(latInput, true);
+    markFieldInvalid(lngInput, true);
+    const coordError = document.getElementById('event-location-error');
+    if (coordError) {
+      coordError.textContent = coordResult.error;
+      coordError.style.display = '';
+    }
+    showEventFormError(coordResult.error);
+    if (latInput?.value.trim()) lngInput?.focus();
+    else latInput?.focus();
+    return;
+  }
+
   const weatherEl = document.getElementById('weather-display')!;
   const weatherData = (weatherEl as any).dataset.weather || '';
   const personIds = selectedEventPersonIds.slice();
-  const data = {
+  const mediaUrl = eventPhotoUrl || '';
+  const mediaChanged = !editingEvent || (editingEvent.media_url || '') !== mediaUrl;
+  const data = buildEventSavePayload(editingEvent, {
     id: parseInt((document.getElementById('event-id') as HTMLInputElement).value) || 0,
     title: title,
     description: (document.getElementById('event-desc') as HTMLTextAreaElement).value,
@@ -905,38 +1028,75 @@ document.getElementById('event-form')!.addEventListener('submit', async (e) => {
     person_ids: personIds,
     person_id: personIds.length ? personIds[0] : 0,
     media_type: (document.getElementById('event-media-type') as HTMLSelectElement).value,
-    media_url: eventPhotoUrl || '',
+    media_url: mediaUrl,
+    thumbnail: eventThumbnailUrl || '',
+    ...(mediaChanged ? { media_caption: '' } : {}),
     tags: (document.getElementById('event-tags-hidden') as HTMLInputElement).value,
-    latitude: parseFloat((document.getElementById('event-latitude') as HTMLInputElement).value) || null,
-    longitude: parseFloat((document.getElementById('event-longitude') as HTMLInputElement).value) || null,
+    latitude: coordResult.lat,
+    longitude: coordResult.lng,
     recurring: (document.getElementById('event-recurring') as HTMLSelectElement).value,
     user_id: parseInt((document.getElementById('event-user') as HTMLSelectElement).value) || 0,
     weather_data: weatherData,
     reveal_at: revealAt
-  };
-  const res = await fetch('/api/events', {
-    method: 'POST',
-    headers: csrfHeaders('application/json'),
-    body: JSON.stringify(data)
   });
-  if (res.ok) {
-    hideEventFormError();
-    eventModal.hide();
-    if (viewingPersonId) clearPersonFilter();
-    await loadEvents();
-  } else {
-    let message = 'Could not save the event.';
-    try {
-      const err = await res.json();
-      const raw = err && err.error ? String(err.error) : '';
-      if (raw) message = saveErrorCopy[raw] || raw;
-    } catch (_) { }
-    showEventFormError(message);
+
+  savingEvent = true;
+  const saveBtn = document.getElementById('event-save-btn') as HTMLButtonElement | null;
+  const saveBtnHtml = saveBtn ? saveBtn.innerHTML : '';
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1" aria-hidden="true"></i>Saving…';
+  }
+  try {
+    const res = await fetch('/api/events', {
+      method: 'POST',
+      headers: csrfHeaders('application/json'),
+      body: JSON.stringify(data)
+    });
+    if (res.ok) {
+      hideEventFormError();
+      eventModal.hide();
+      if (viewingPersonId) clearPersonFilter();
+      await loadEvents();
+      showAdminToast('Event saved.', 'success');
+    } else {
+      let message = 'Could not save the event.';
+      try {
+        const err = await res.json();
+        const raw = err && err.error ? String(err.error) : '';
+        if (raw) message = saveErrorCopy[raw] || raw;
+      } catch (_) { }
+      showEventFormError(message);
+    }
+  } catch (_) {
+    showEventFormError('Could not reach the server. Check your connection and try again.');
+  } finally {
+    savingEvent = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.innerHTML = saveBtnHtml;
+    }
   }
 });
 
 document.getElementById('event-title')?.addEventListener('input', () => markFieldInvalid(document.getElementById('event-title'), false));
 document.getElementById('event-seal-at')?.addEventListener('input', () => markFieldInvalid(document.getElementById('event-seal-at'), false));
+for (const id of ['event-latitude', 'event-longitude']) {
+  document.getElementById(id)?.addEventListener('input', () => {
+    markFieldInvalid(document.getElementById('event-latitude'), false);
+    markFieldInvalid(document.getElementById('event-longitude'), false);
+    const coordError = document.getElementById('event-location-error');
+    if (coordError) {
+      coordError.textContent = '';
+      coordError.style.display = 'none';
+    }
+  });
+}
+document.getElementById('eventModal')?.addEventListener('shown.bs.modal', () => {
+  locationPicker?.invalidate();
+  const title = document.getElementById('event-title') as HTMLInputElement | null;
+  if (title) title.focus();
+});
 
 function openPersonModal(person?: any): void {
   (document.getElementById('person-form') as HTMLFormElement).reset();
@@ -1031,6 +1191,7 @@ document.getElementById('person-form')!.addEventListener('submit', async (e) => 
 
 function clearEventMedia(): void {
   eventPhotoUrl = '';
+  eventThumbnailUrl = '';
   document.getElementById('event-media-preview')!.style.display = 'none';
   (document.getElementById('event-media-img') as HTMLImageElement).src = '';
   (document.getElementById('event-media-img') as HTMLElement).style.display = 'none';
@@ -1258,6 +1419,7 @@ async function uploadEventMedia(file: File): Promise<void> {
   const data = await res.json();
   if (res.ok) {
     eventPhotoUrl = data.url;
+    eventThumbnailUrl = data.thumbnail || '';
     (document.getElementById('event-media-type') as HTMLSelectElement).value = mediaType;
     img.style.display = 'none';
     video.style.display = 'none';
@@ -2571,6 +2733,8 @@ init();
 (window as any).openPersonModal = openPersonModal;
 (window as any).deletePerson = deletePerson;
 (window as any).useMyLocation = useMyLocation;
+(window as any).clearEventLocation = clearEventLocation;
+(window as any).toggleAdminTheme = toggleAdminTheme;
 (window as any).openCamera = openCamera;
 (window as any).sendMemoriesNow = sendMemoriesNow;
 (window as any).loadMemories = loadMemories;

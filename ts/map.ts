@@ -1,5 +1,6 @@
 export {};
 declare const L: any;
+import { escapeHtml } from "./shared/format.js";
 import { MAP_TILE_URL, MAP_TILE_OPTS } from "./shared/map.js";
 
 let mapInstance: any = null;
@@ -62,22 +63,22 @@ function renderMarkers(): void {
   const bounds: [number, number][] = [];
   const markers: any[] = [];
   visibleEvents.forEach((event: any) => {
-    if (!event.latitude || !event.longitude) return;
+    if (typeof event.latitude !== 'number' || typeof event.longitude !== 'number') return;
     const icon = mediaIcons[event.media_type] || mediaIcons.default;
     const marker = L.marker([event.latitude, event.longitude], { icon: icon });
     let mediaHtml = '';
     if (event.media_url) {
       if (event.media_type === 'image') {
-        mediaHtml = '<img src="' + (event.thumbnail || event.media_url) + '" style="max-width:200px;border-radius:4px;margin-top:8px">';
+        mediaHtml = '<img src="' + escapeHtml(event.thumbnail || event.media_url) + '" style="max-width:200px;border-radius:4px;margin-top:8px" alt="' + escapeHtml(event.title) + '">';
       } else if (event.media_type === 'video') {
         mediaHtml = event.thumbnail
-          ? '<img src="' + event.thumbnail + '" style="max-width:200px;border-radius:4px;margin-top:8px">'
-          : '<video controls style="max-width:200px;border-radius:4px;margin-top:8px" src="' + event.media_url + '"></video>';
+          ? '<img src="' + escapeHtml(event.thumbnail) + '" style="max-width:200px;border-radius:4px;margin-top:8px" alt="' + escapeHtml(event.title) + '">'
+          : '<video controls style="max-width:200px;border-radius:4px;margin-top:8px" src="' + escapeHtml(event.media_url) + '"></video>';
       } else {
-        mediaHtml = '<audio controls style="margin-top:8px" src="' + event.media_url + '"></audio>';
+        mediaHtml = '<audio controls style="margin-top:8px" src="' + escapeHtml(event.media_url) + '"></audio>';
       }
     }
-    marker.bindPopup('<div style="min-width:150px"><strong>' + event.title + '</strong><br><small style="color:#B5452B">' + event.date + '</small><br><small>' + (event.location || '') + '</small>' + (event.description ? '<p style="margin-top:4px;font-size:0.85rem">' + event.description + '</p>' : '') + mediaHtml + '</div>');
+    marker.bindPopup('<div style="min-width:150px"><strong>' + escapeHtml(event.title) + '</strong><br><small style="color:#B5452B">' + escapeHtml(event.date) + '</small><br><small>' + escapeHtml(event.location || '') + '</small>' + (event.description ? '<p style="margin-top:4px;font-size:0.85rem">' + escapeHtml(event.description) + '</p>' : '') + mediaHtml + '</div>');
     markers.push(marker);
     markerList.push(marker);
     bounds.push([event.latitude, event.longitude]);
@@ -124,15 +125,27 @@ function renderEventList(): void {
     return;
   }
   list.innerHTML = visibleEvents.map((event: any, index: number) =>
-    '<div class="event-marker-item" onclick="focusEvent(' + index + ')"><div class="date"><i class="fa-solid fa-calendar me-1"></i>' + event.date + '</div><div class="title">' + event.title + '</div><div class="location"><i class="fa-solid fa-location-dot me-1"></i>' + (event.location || 'Unknown') + '</div>' + (event.media_type ? '<span class="badge bg-secondary" style="font-size:0.7rem">' + event.media_type + '</span>' : '') + '</div>'
+    '<div class="event-marker-item" role="button" tabindex="0" onclick="focusEvent(' + index + ')" onkeydown="eventListItemKeydown(event, ' + index + ')" aria-label="Show ' + escapeHtml(event.title) + ' on the map">' +
+    '<div class="date"><i class="fa-solid fa-calendar me-1" aria-hidden="true"></i>' + escapeHtml(event.date) + '</div>' +
+    '<div class="title">' + escapeHtml(event.title) + '</div>' +
+    '<div class="location"><i class="fa-solid fa-location-dot me-1" aria-hidden="true"></i>' + escapeHtml(event.location || 'Unknown') + '</div>' +
+    (event.media_type ? '<span class="badge bg-secondary" style="font-size:0.7rem">' + escapeHtml(event.media_type) + '</span>' : '') +
+    '</div>'
   ).join('');
+}
+
+function eventListItemKeydown(e: KeyboardEvent, index: number): void {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    focusEvent(index);
+  }
 }
 
 function focusEvent(index: number): void {
   const event = visibleEvents[index];
   const marker = markerList[index];
   if (!event || !marker) return;
-  if (event.latitude && event.longitude) {
+  if (typeof event.latitude === 'number' && typeof event.longitude === 'number') {
     mapInstance.setView([event.latitude, event.longitude], 14, { animate: true });
     if (clusterGroup && typeof clusterGroup.zoomToShowLayer === 'function') {
       clusterGroup.zoomToShowLayer(marker, () => marker.openPopup());
@@ -145,3 +158,4 @@ function focusEvent(index: number): void {
 initMap();
 
 (window as any).focusEvent = focusEvent;
+(window as any).eventListItemKeydown = eventListItemKeydown;

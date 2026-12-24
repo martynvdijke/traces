@@ -1,9 +1,11 @@
 export {};
 declare const L: any;
 import { escapeHtml, getMediaIcon, renderMarkdown, formatDate, weatherIconClass } from "./shared/format.js";
-import { ensureCSRF } from "./shared/api.js";
+import { ensureCSRF, csrfHeaders } from "./shared/api.js";
 import { loadAnalytics } from "./shared/analytics.js";
 import { MAP_TILE_URL, MAP_TILE_OPTS } from "./shared/map.js";
+import { LocationPicker, validateCoordinates, eventCoords, getCurrentPosition, reverseGeocode } from "./shared/location.js";
+import { buildEventSavePayload } from "./shared/eventSave.js";
 import type { TimelineEvent, CalendarDay, ContributionMap, Weather } from "./shared/types.js";
 
 type Theme = 'light' | 'dark';
@@ -27,6 +29,13 @@ let mapMarkers: any[] = [];
 let mapPathLine: any = null;
 let users: any[] = [];
 let peopleDirectory: Record<number, any> = {};
+/** True when the timeline loaded through the signed-in endpoint (owners can edit). */
+let isAuthenticated: boolean = false;
+/** Event whose location is open in the location editor overlay. */
+let locationEditorEvent: TimelineEvent | null = null;
+let locationEditorPicker: LocationPicker | null = null;
+let locationEditorSaving: boolean = false;
+let locationEditorLocating: boolean = false;
 
 /** Every person linked to an event, new multi-person fields first, legacy fallback last. */
 function linkedPeople(e: TimelineEvent): any[] {
@@ -280,8 +289,9 @@ function globalSearchKeydown(e: KeyboardEvent): void {
     updateGlobalHighlight(items);
   } else if (e.key === 'Enter') {
     e.preventDefault();
-    if (globalSearchIndex >= 0 && items[globalSearchIndex]) {
-      const el = items[globalSearchIndex] as HTMLElement;
+    if (items.length > 0) {
+      const idx = globalSearchIndex >= 0 ? globalSearchIndex : 0;
+      const el = items[idx] as HTMLElement;
       selectGlobalResult(parseInt(el.dataset.id || '0'));
     }
   } else if (e.key === 'Escape') {
@@ -322,7 +332,8 @@ function globalSearchFocus(): void {
 
 function selectGlobalResult(id: number): void {
   hideGlobalDropdown();
-  if (id) showMedia(id);
+  // Open the media viewer when there is media; otherwise jump to the card.
+  if (id) openMemory(id);
 }
 
 function hideGlobalDropdown(): void {
@@ -377,12 +388,41 @@ function filterMonth(month: number): void {
 
 function effectiveStatsYear(): number {
   if (filterYear !== null) return filterYear;
-  const fe = filteredEvents();
-  if (fe.length) {
-    const y = parseInt(fe[0].date.slice(0, 4));
-    if (!isNaN(y)) return y;
-  }
   return viewedYear;
+}
+
+function hasActiveFilters(): boolean {
+  return selectedFilterTags.length > 0 || showFavoritesOnly || activeFilterMonth !== 0 || filterYear !== null ||
+    !!((document.getElementById('search-input') as HTMLInputElement | null)?.value?.trim()) ||
+    !!((document.getElementById('filter-person') as HTMLSelectElement | null)?.value) ||
+    !!((document.getElementById('filter-location') as HTMLInputElement | null)?.value?.trim()) ||
+    !!((document.getElementById('filter-collection') as HTMLSelectElement | null)?.value) ||
+    ['image', 'video', 'audio', 'boardgame'].some(m =>
+      !!((document.getElementById('filter-media-' + m) as HTMLInputElement | null)?.checked));
+}
+
+function countPanelFilters(): number {
+  let count = selectedFilterTags.length;
+  if ((document.getElementById('filter-person') as HTMLSelectElement | null)?.value) count++;
+  if ((document.getElementById('filter-collection') as HTMLSelectElement | null)?.value) count++;
+  if ((document.getElementById('filter-location') as HTMLInputElement | null)?.value?.trim()) count++;
+  ['image', 'video', 'audio', 'boardgame'].forEach(m => {
+    if ((document.getElementById('filter-media-' + m) as HTMLInputElement | null)?.checked) count++;
+  });
+  return count;
+}
+
+function updateFilterButtonState(): void {
+  const count = countPanelFilters();
+  const badge = document.getElementById('filters-count');
+  if (badge) {
+    badge.textContent = String(count);
+    badge.hidden = count === 0;
+  }
+  const btn = document.getElementById('filters-toggle');
+  if (btn) {
+    btn.setAttribute('aria-label', count > 0 ? 'Advanced filters, ' + count + ' active' : 'Advanced filters');
+  }
 }
 
 async function loadContributions(): Promise<void> {
@@ -527,6 +567,7 @@ function applyAdvancedFilters(): void {
     loadStatsDist();
     updateResultCount(filteredEvents().length);
     renderActiveFilterChips();
+    updateFilterButtonState();
     // Unified search: keep dropdown in sync with composed filters when a query is active
     if (q) updateGlobalDropdown();
     else hideGlobalDropdown();
@@ -592,6 +633,7 @@ function clearAllFilters(): void {
   renderMapInstance();
   loadStatsDist();
   renderActiveFilterChips();
+  updateFilterButtonState();
   const status = document.getElementById('filter-status');
   if (status) status.textContent = '';
   const rc = document.getElementById('result-count');
@@ -666,7 +708,7 @@ function renderSelectedFilterTags(): void {
   const container = document.getElementById('selected-filter-tags');
   if (!container) return;
   container.innerHTML = selectedFilterTags.map(t =>
-    '<span class="filter-tag-badge" onclick="removeFilterTag(\'' + escapeHtml(t) + '\')">' + escapeHtml(t) + ' <i class="fa-solid fa-xmark"></i></span>'
+    '<button type="button" class="filter-tag-badge" data-tag="' + escapeHtml(t) + '" onclick="removeFilterTag(this.dataset.tag || \'\')" aria-label="Remove tag filter: ' + escapeHtml(t) + '">' + escapeHtml(t) + ' <i class="fa-solid fa-xmark" aria-hidden="true"></i></button>'
   ).join('');
 }
 
@@ -732,7 +774,8 @@ async function loadStatsDist(): Promise<void> {
         }
         if (e.location) locCounts[e.location] = (locCounts[e.location] || 0) + 1;
         dayCounts[e.date] = (dayCounts[e.date] || 0) + 1;
-        if (e.latitude && e.longitude) geoEvents.push(e);
+        const coords = eventCoords(e);
+        if (coords && (coords.lat !== 0 || coords.lng !== 0)) geoEvents.push(e);
       });
       const topDay = Object.entries(dayCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
       const byTagArr = Object.entries(tagCounts).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
@@ -891,9 +934,11 @@ async function loadEvents(): Promise<void> {
     // Authenticated users get every event; guests fall back to public events.
     const res = await fetch('/api/events/full');
     if (res.status === 401) {
+      isAuthenticated = false;
       const pubRes = await fetch('/api/public');
       events = pubRes.ok ? await pubRes.json() as TimelineEvent[] : [];
     } else if (res.ok) {
+      isAuthenticated = true;
       events = await res.json() as TimelineEvent[];
     } else {
       throw new Error('Failed to load story');
@@ -904,6 +949,7 @@ async function loadEvents(): Promise<void> {
     renderStory();
     renderCalendar();
     updateStats();
+    updateFilterButtonState();
   } catch (_err) {
     renderStoryError('Failed to load story');
   }
@@ -970,38 +1016,9 @@ function toggleFavFilter(): void {
 }
 
 async function filterByCollection(): Promise<void> {
-  const sel = document.getElementById('filter-collection') as HTMLSelectElement;
-  selectedCollectionId = sel?.value || '';
-  if (!selectedCollectionId) {
-    events = allEvents;
-    storyChunk = 1;
-    renderStory();
-    renderCalendar();
-    updateStats();
-    return;
-  }
-  try {
-    const res = await fetch('/api/collections/' + selectedCollectionId + '/events');
-    if (!res.ok) throw new Error('Collection request failed');
-    const data = await res.json();
-    if (!Array.isArray(data)) throw new Error('Unexpected collection response');
-    events = data;
-    if (showFavoritesOnly) {
-      events = events.filter(e => e.is_favorite);
-    }
-    storyChunk = 1;
-    renderStory();
-    renderCalendar();
-    updateStats();
-  } catch (e) {
-    console.error('Filter by collection failed', e);
-    const status = document.getElementById('filter-status');
-    if (status) status.textContent = 'Could not load collection';
-    showToast('Could not load that collection. Please try again.', {
-      kind: 'error',
-      retry: () => { void filterByCollection(); }
-    });
-  }
+  // One filter pipeline: applyAdvancedFilters reads the collection select,
+  // fetches those events, and keeps chips/counts/URL in step.
+  applyAdvancedFilters();
 }
 
 async function loadData(): Promise<void> {
@@ -1076,7 +1093,11 @@ function removeOneFilter(kind: string, value?: string): void {
   } else if (kind === 'fav') {
     showFavoritesOnly = false;
     const btn = document.getElementById('fav-filter-btn');
-    if (btn) { btn.classList.remove('btn-primary'); btn.classList.add('btn-outline-primary'); }
+    if (btn) {
+      btn.classList.remove('btn-primary');
+      btn.classList.add('btn-outline-primary');
+      btn.setAttribute('aria-pressed', 'false');
+    }
   } else if (kind === 'month') {
     activeFilterMonth = 0;
     currentMonth = 0;
@@ -1087,7 +1108,7 @@ function removeOneFilter(kind: string, value?: string): void {
       btn.classList.toggle('btn-outline-dark', !active);
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
-  } else if (kind === 'year' && value) {
+  } else if (kind === 'year') {
     filterYear = null;
   }
   applyAdvancedFilters();
@@ -1098,30 +1119,33 @@ function renderActiveFilterChips(): void {
   const chipsEl = document.getElementById('active-filter-chips');
   if (!bar || !chipsEl) return;
   const chips: string[] = [];
+  const chip = (kind: string, value: string, label: string): string =>
+    '<button type="button" class="filter-chip" data-kind="' + escapeHtml(kind) + '" data-value="' + escapeHtml(value) + '" onclick="removeOneFilter(this.dataset.kind || \'\', this.dataset.value)" aria-label="Remove filter: ' + escapeHtml(label) + '">' +
+      escapeHtml(label) + ' <i class="fa-solid fa-xmark" aria-hidden="true"></i></button>';
   const q = (document.getElementById('search-input') as HTMLInputElement | null)?.value?.trim() || '';
-  if (q) chips.push('<button class="filter-chip" onclick="removeOneFilter(\'search\')">Search: ' + escapeHtml(q) + ' <i class="fa-solid fa-xmark"></i></button>');
-  selectedFilterTags.forEach(t => chips.push('<button class="filter-chip" onclick="removeOneFilter(\'tag\',\'' + escapeHtml(t) + '\')">Tag: ' + escapeHtml(t) + ' <i class="fa-solid fa-xmark"></i></button>'));
+  if (q) chips.push(chip('search', '', 'Search: ' + q));
+  selectedFilterTags.forEach(t => chips.push(chip('tag', t, 'Tag: ' + t)));
   const personVal = (document.getElementById('filter-person') as HTMLSelectElement | null)?.value || '';
   if (personVal) {
     const sel = document.getElementById('filter-person') as HTMLSelectElement;
     const label = sel.options[sel.selectedIndex]?.text || personVal;
-    chips.push('<button class="filter-chip" onclick="removeOneFilter(\'person\')">Person: ' + escapeHtml(label) + ' <i class="fa-solid fa-xmark"></i></button>');
+    chips.push(chip('person', '', 'Person: ' + label));
   }
   const collVal = (document.getElementById('filter-collection') as HTMLSelectElement | null)?.value || '';
   if (collVal) {
     const sel = document.getElementById('filter-collection') as HTMLSelectElement;
     const label = sel.options[sel.selectedIndex]?.text || collVal;
-    chips.push('<button class="filter-chip" onclick="removeOneFilter(\'collection\')">Collection: ' + escapeHtml(label) + ' <i class="fa-solid fa-xmark"></i></button>');
+    chips.push(chip('collection', '', 'Collection: ' + label));
   }
   const loc = (document.getElementById('filter-location') as HTMLInputElement | null)?.value?.trim() || '';
-  if (loc) chips.push('<button class="filter-chip" onclick="removeOneFilter(\'location\')">Location: ' + escapeHtml(loc) + ' <i class="fa-solid fa-xmark"></i></button>');
+  if (loc) chips.push(chip('location', '', 'Location: ' + loc));
   ['image', 'video', 'audio', 'boardgame'].forEach(m => {
     const el = document.getElementById('filter-media-' + m) as HTMLInputElement | null;
-    if (el?.checked) chips.push('<button class="filter-chip" onclick="removeOneFilter(\'media\',\'' + m + '\')">' + m + ' <i class="fa-solid fa-xmark"></i></button>');
+    if (el?.checked) chips.push(chip('media', m, m));
   });
-  if (showFavoritesOnly) chips.push('<button class="filter-chip" onclick="removeOneFilter(\'fav\')">Favorites <i class="fa-solid fa-xmark"></i></button>');
-  if (activeFilterMonth !== 0) chips.push('<button class="filter-chip" onclick="removeOneFilter(\'month\')">' + monthNames[activeFilterMonth - 1] + ' <i class="fa-solid fa-xmark"></i></button>');
-  if (filterYear !== null) chips.push('<button class="filter-chip" onclick="removeOneFilter(\'year\',\'' + filterYear + '\')">Year: ' + filterYear + ' <i class="fa-solid fa-xmark"></i></button>');
+  if (showFavoritesOnly) chips.push(chip('fav', '', 'Favorites'));
+  if (activeFilterMonth !== 0) chips.push(chip('month', '', monthNames[activeFilterMonth - 1]));
+  if (filterYear !== null) chips.push(chip('year', '', 'Year: ' + filterYear));
   chipsEl.innerHTML = chips.join('');
   bar.style.display = chips.length ? 'flex' : 'none';
 }
@@ -1147,7 +1171,7 @@ function renderStory(): void {
   const list = filteredEvents();
 
   if (list.length === 0) {
-    const hasFilters = selectedFilterTags.length > 0 || showFavoritesOnly || activeFilterMonth !== 0 || filterYear !== null || !!((document.getElementById('search-input') as HTMLInputElement | null)?.value?.trim()) || !!((document.getElementById('filter-person') as HTMLSelectElement | null)?.value) || !!((document.getElementById('filter-location') as HTMLInputElement | null)?.value?.trim()) || !!((document.getElementById('filter-collection') as HTMLSelectElement | null)?.value) || (document.getElementById('filter-media-image') as HTMLInputElement | null)?.checked || (document.getElementById('filter-media-video') as HTMLInputElement | null)?.checked || (document.getElementById('filter-media-audio') as HTMLInputElement | null)?.checked || (document.getElementById('filter-media-boardgame') as HTMLInputElement | null)?.checked;
+    const hasFilters = hasActiveFilters();
     const msg = hasFilters ? 'No moments match these filters.' : 'Your story starts here';
     const sub = hasFilters ? 'Try adjusting filters or clearing them.' : 'Add photos, videos, places, books and quotes in the Admin panel — they will appear here, year after year, in one continuous timeline.';
     container.innerHTML = '<div class="empty-state"><i class="fa-regular fa-hourglass-half"></i><p class="empty-title">' + msg + '</p><p>' + sub + '</p><a class="btn btn-sm btn-primary mt-2" href="/admin.html"><i class="fa-solid fa-plus me-1"></i>Add content</a>' + (hasFilters ? ' <button class="btn btn-sm btn-outline-secondary mt-2 ms-2" onclick="clearAllFilters()">Clear filters</button>' : '') + '</div>';
@@ -1219,7 +1243,8 @@ function storyCardKeydown(e: KeyboardEvent, id: number): void {
 
 function storyCardHtml(e: TimelineEvent): string {
   const hasMedia = !!e.media_url;
-  const hasGeo = !!(e.latitude && e.longitude && (e.latitude !== 0 || e.longitude !== 0));
+  const geo = eventCoords(e);
+  const hasGeo = !!geo && (geo.lat !== 0 || geo.lng !== 0);
   const isVideo = e.media_type === 'video';
   const isAudio = e.media_type === 'audio';
   const tagList = e.tags ? e.tags.split(',').map(t => t.trim()).filter(t => t) : [];
@@ -1250,6 +1275,10 @@ function storyCardHtml(e: TimelineEvent): string {
 
   const recurringBadge = e.recurring ? `<span class="badge bg-info ms-1"><i class="fa-solid fa-rotate"></i> ${e.recurring}</span>` : '';
   const favStar = `<button type="button" class="story-fav-btn" aria-pressed="${e.is_favorite ? 'true' : 'false'}" aria-label="${e.is_favorite ? 'Remove from favorites' : 'Add to favorites'}" title="${e.is_favorite ? 'Unfavorite' : 'Favorite'}" onclick="event.stopPropagation();toggleFav(${e.id})"><i class="${e.is_favorite ? 'fa-solid' : 'fa-regular'} fa-star text-warning story-fav" aria-hidden="true"></i></button>`;
+  const editLocationBtn = isAuthenticated
+    ? `<button type="button" class="story-fav-btn story-loc-btn" onclick="event.stopPropagation();openLocationEditor(${e.id})" aria-label="Edit location for ${escapeHtml(e.title)}" title="Edit location"><i class="fa-solid fa-location-dot" aria-hidden="true"></i></button>`
+    : '';
+  const cardActions = `<div class="story-card-actions">${editLocationBtn}${favStar}</div>`;
 
   let mediaHtml = '';
   if (hasMedia) {
@@ -1277,12 +1306,12 @@ function storyCardHtml(e: TimelineEvent): string {
   }
 
   let mapHtml = '';
-  if (hasGeo) {
+  if (hasGeo && geo) {
     const locLabel = escapeHtml(e.location || e.title);
     mapHtml = `
       <div class="story-minimap-wrap">
-        <div class="story-minimap" data-lat="${e.latitude}" data-lng="${e.longitude}" data-id="${e.id}" aria-hidden="true"></div>
-        <button type="button" class="story-minimap-action" onclick="event.stopPropagation();openMapAt(${e.latitude}, ${e.longitude}, ${e.id})" aria-label="View ${locLabel} on map"><i class="fa-solid fa-map-location-dot"></i> View on map</button>
+        <div class="story-minimap" data-lat="${geo.lat}" data-lng="${geo.lng}" data-id="${e.id}" aria-hidden="true"></div>
+        <button type="button" class="story-minimap-action" onclick="event.stopPropagation();openMapAt(${geo.lat}, ${geo.lng}, ${e.id})" aria-label="View ${locLabel} on map"><i class="fa-solid fa-map-location-dot"></i> View on map</button>
       </div>
     `;
   }
@@ -1291,7 +1320,7 @@ function storyCardHtml(e: TimelineEvent): string {
   const geoClass = hasGeo ? ' story-geo' : '';
 
   return `
-    <article class="story-card ${cardClass}${geoClass}" id="event-${e.id}"${hasMedia ? ` role="button" tabindex="0" aria-label="Open ${escapeHtml(e.title)}" onclick="showMedia(${e.id})" onkeydown="storyCardKeydown(event, ${e.id})"` : ''}>
+    <article class="story-card ${cardClass}${geoClass}" id="event-${e.id}"${hasMedia ? ` role="button" tabindex="0" aria-label="Open ${escapeHtml(e.title)}" onclick="showMedia(${e.id})" onkeydown="storyCardKeydown(event, ${e.id})"` : ' tabindex="-1"'}>
       ${mediaHtml}
       <div class="story-body">
         <div class="d-flex justify-content-between align-items-start gap-2">
@@ -1301,7 +1330,7 @@ function storyCardHtml(e: TimelineEvent): string {
             ${e.end_time ? '–' + e.end_time.substring(0, 5) : ''}
             ${recurringBadge}
           </div>
-          ${favStar}
+          ${cardActions}
         </div>
         <div class="story-title">${escapeHtml(e.title)} ${weatherHtml}</div>
         ${e.location ? '<div class="story-location"><i class="fa-solid fa-location-dot me-1"></i>' + escapeHtml(e.location) + userHtml + '</div>' : userHtml ? '<div class="story-location">' + userHtml + '</div>' : ''}
@@ -1329,7 +1358,7 @@ function createMiniMap(el: HTMLElement): void {
   const lat = parseFloat(el.dataset.lat || '0');
   const lng = parseFloat(el.dataset.lng || '0');
   if (!lat && !lng) return;
-  // ponytail: OSM tiles kept for Phase 3; Phase 7 unifies to shared map module / Carto
+  // Shared OpenStreetMap tiles + clustering (same layer as ts/map.ts and the location picker).
   const map = L.map(el, {
     zoomControl: false,
     attributionControl: false,
@@ -1393,13 +1422,29 @@ function orientFrame(img: HTMLImageElement): void {
 }
 
 function initMediaOrientation(): void {
+  const markFrameBroken = (frame: HTMLElement | null, label: string): void => {
+    if (!frame) return;
+    frame.classList.add('is-broken');
+    frame.dataset.orientation = 'landscape';
+    frame.dataset.brokenLabel = label;
+  };
   document.querySelectorAll<HTMLImageElement>('.story-media-frame img.story-media-el').forEach(img => {
+    const broken = (): void => {
+      markFrameBroken(img.closest('.story-media-frame') as HTMLElement | null, 'Image unavailable');
+      img.style.display = 'none';
+    };
+    if (img.complete && !img.naturalWidth) { broken(); return; }
     if (img.complete && img.naturalWidth) orientFrame(img);
     else img.addEventListener('load', () => orientFrame(img), { once: true });
-    img.addEventListener('error', () => {
-      const f = img.closest('.story-media-frame') as HTMLElement | null;
-      if (f) f.dataset.orientation = 'landscape';
-    }, { once: true });
+    img.addEventListener('error', broken, { once: true });
+  });
+  document.querySelectorAll<HTMLVideoElement>('.story-media-frame video.story-media-el').forEach(video => {
+    const broken = (): void => {
+      markFrameBroken(video.closest('.story-media-frame') as HTMLElement | null, 'Video unavailable');
+      video.style.display = 'none';
+    };
+    if (video.error) { broken(); return; }
+    video.addEventListener('error', broken, { once: true });
   });
 }
 
@@ -1490,10 +1535,20 @@ function ensureMapInstance(): any {
 
 function renderMapInstance(): void {
   const filtered = filteredEvents();
-  const geoEvents = filtered.filter(e => e.latitude && e.longitude && (e.latitude !== 0 || e.longitude !== 0));
+  const geoEvents = filtered.filter(e => {
+    const coords = eventCoords(e);
+    return !!coords && (coords.lat !== 0 || coords.lng !== 0);
+  });
 
   const placeholder = document.getElementById('map-placeholder');
-  if (placeholder) placeholder.style.display = geoEvents.length ? 'none' : 'block';
+  if (placeholder) {
+    placeholder.style.display = geoEvents.length ? 'none' : 'block';
+    if (!geoEvents.length) {
+      placeholder.innerHTML = '<i class="fa-solid fa-map-location-dot fa-3x mb-3" aria-hidden="true"></i>' +
+        '<p class="fw-bold mb-1">No mapped moments yet</p>' +
+        '<p class="small mb-0">Add a map pin to any event to see it here.</p>';
+    }
+  }
 
   const map = ensureMapInstance();
   if (!map) return;
@@ -1535,7 +1590,10 @@ function renderMapInstance(): void {
     m.bindPopup(`
       <div class="map-popup">
         <h6>${escapeHtml(e.title)}</h6>
-        <p>${formatDate(e.date)} — ${escapeHtml(e.location)}${weatherHtml}</p>
+        <p>${formatDate(e.date, true)}${e.location ? ' — ' + escapeHtml(e.location) : ''}${weatherHtml}</p>
+        <button type="button" class="btn btn-sm btn-outline-primary map-popup-btn" onclick="openMemoryFromOverlay('map-overlay', ${e.id})">
+          <i class="fa-solid fa-arrow-up-right-from-square me-1" aria-hidden="true"></i>Open memory
+        </button>
       </div>
     `);
     (m as any)._eventId = e.id;
@@ -1599,7 +1657,238 @@ function highlightStoryCard(id: number): void {
   setTimeout(() => card.classList.remove('story-card-flash'), 1800);
 }
 
+// ── Location editor for events shown on the timeline ──
+
+function ensureLocationEditorPicker(): LocationPicker {
+  if (locationEditorPicker) return locationEditorPicker;
+  locationEditorPicker = new LocationPicker({
+    mapId: 'location-editor-map',
+    latInputId: 'location-editor-lat',
+    lngInputId: 'location-editor-lng',
+    hintId: 'location-editor-hint',
+    hintText: 'Click the map to drop a pin, drag it to adjust, or type coordinates.',
+    onChange: () => {
+      markLocationEditorInvalid(false);
+      setLocationEditorError('');
+    }
+  });
+  return locationEditorPicker;
+}
+
+function markLocationEditorInvalid(invalid: boolean): void {
+  ['location-editor-lat', 'location-editor-lng'].forEach(id => {
+    document.getElementById(id)?.classList.toggle('is-invalid', invalid);
+  });
+}
+
+function setLocationEditorError(message: string): void {
+  const el = document.getElementById('location-editor-error');
+  if (!el) return;
+  el.textContent = message;
+  el.style.display = message ? '' : 'none';
+}
+
+function resetLocationEditorButton(label: string, className: string): void {
+  const btn = document.getElementById('location-editor-save-btn') as HTMLButtonElement | null;
+  if (!btn) return;
+  btn.disabled = false;
+  btn.innerHTML = '<i class="' + className + ' me-1" aria-hidden="true"></i>' + label;
+}
+
+function openLocationEditor(id: number): void {
+  const event = findEventById(id);
+  if (!event) {
+    showToast('Could not find this moment.', { kind: 'error' });
+    return;
+  }
+  locationEditorEvent = event;
+  const titleEl = document.getElementById('location-editor-event');
+  if (titleEl) titleEl.textContent = event.title + (event.date ? ' · ' + event.date : '');
+  const nameInput = document.getElementById('location-editor-name') as HTMLInputElement | null;
+  if (nameInput) nameInput.value = event.location || '';
+  setLocationEditorError('');
+  markLocationEditorInvalid(false);
+  resetLocationEditorButton('Save location', 'fa-solid fa-check');
+
+  openOverlay('location-overlay');
+  const picker = ensureLocationEditorPicker();
+  picker.resetHint();
+  picker.ensureMap();
+  picker.loadCoords(eventCoords(event));
+  // Let Leaflet measure the now-visible panel.
+  setTimeout(() => picker.invalidate(), 60);
+  window.setTimeout(() => { if (nameInput) nameInput.focus(); }, 80);
+}
+
+function closeLocationEditor(): void {
+  closeOverlay('location-overlay');
+  locationEditorEvent = null;
+  setLocationEditorError('');
+  markLocationEditorInvalid(false);
+  locationEditorSaving = false;
+  resetLocationEditorButton('Save location', 'fa-solid fa-check');
+}
+
+function clearLocationEditorCoords(): void {
+  const picker = ensureLocationEditorPicker();
+  picker.clear();
+  setLocationEditorError('');
+  markLocationEditorInvalid(false);
+  const latInput = document.getElementById('location-editor-lat') as HTMLInputElement | null;
+  if (latInput) latInput.focus();
+}
+
+async function useMyLocationForEvent(): Promise<void> {
+  if (locationEditorLocating) return;
+  locationEditorLocating = true;
+  const btn = document.getElementById('location-editor-use-btn') as HTMLButtonElement | null;
+  const original = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1" aria-hidden="true"></i>Locating…';
+  }
+  const picker = ensureLocationEditorPicker();
+  picker.setHint('Looking for your location…');
+  try {
+    const pos = await getCurrentPosition();
+    picker.setCoords(pos.lat, pos.lng, { zoom: 14 });
+    const nameInput = document.getElementById('location-editor-name') as HTMLInputElement | null;
+    if (nameInput && !nameInput.value.trim()) {
+      const place = await reverseGeocode(pos.lat, pos.lng);
+      if (place && !nameInput.value.trim()) nameInput.value = place;
+    }
+    picker.setHint('Pinned at your current location. Drag the pin or edit the fields to adjust.', 'success');
+  } catch (err) {
+    picker.setHint((err as Error).message || 'Could not determine your location.', 'error');
+  } finally {
+    locationEditorLocating = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = original;
+    }
+  }
+}
+
+function friendlyEventSaveError(raw: string): string {
+  if (/own events/i.test(raw)) return 'You can only edit locations on events you own. Ask an administrator if this event needs moving.';
+  if (/sign in|unauthori[sz]ed/i.test(raw)) return 'Your session has ended. Sign in again to edit locations.';
+  return raw || 'Could not save this location. Please try again.';
+}
+
+function replaceEventInArrays(id: number, saved: TimelineEvent | null, overrides: Record<string, any>): void {
+  const patch = (arr: TimelineEvent[]): void => {
+    const index = arr.findIndex(e => e.id === id);
+    if (index < 0) return;
+    if (saved && saved.id) arr[index] = saved;
+    else arr[index] = Object.assign({}, arr[index], overrides) as TimelineEvent;
+  };
+  patch(allEvents);
+  patch(events);
+  patch(memoryEvents);
+}
+
+async function saveLocationEditor(): Promise<void> {
+  if (locationEditorSaving || !locationEditorEvent) return;
+  const event = locationEditorEvent;
+  const latInput = document.getElementById('location-editor-lat') as HTMLInputElement | null;
+  const lngInput = document.getElementById('location-editor-lng') as HTMLInputElement | null;
+  const nameInput = document.getElementById('location-editor-name') as HTMLInputElement | null;
+
+  const result = validateCoordinates(latInput?.value || '', lngInput?.value || '');
+  if (!result.ok) {
+    markLocationEditorInvalid(true);
+    setLocationEditorError(result.error);
+    if (latInput?.value.trim()) lngInput?.focus();
+    else latInput?.focus();
+    return;
+  }
+
+  const overrides = {
+    location: (nameInput?.value || '').trim(),
+    latitude: result.lat,
+    longitude: result.lng
+  };
+  const payload = buildEventSavePayload(event, overrides);
+
+  locationEditorSaving = true;
+  const saveBtn = document.getElementById('location-editor-save-btn') as HTMLButtonElement | null;
+  if (saveBtn) {
+    saveBtn.disabled = true;
+    saveBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin me-1" aria-hidden="true"></i>Saving…';
+  }
+  try {
+    await ensureCSRF();
+    const res = await fetch('/api/events', {
+      method: 'POST',
+      headers: csrfHeaders('application/json'),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      let message = 'Could not save this location. Please try again.';
+      try {
+        const err = await res.json();
+        if (err && err.error) message = friendlyEventSaveError(String(err.error));
+      } catch (_) { }
+      setLocationEditorError(message);
+      return;
+    }
+    let saved: TimelineEvent | null = null;
+    try { saved = await res.json() as TimelineEvent; } catch (_) { }
+    replaceEventInArrays(event.id, saved, overrides);
+    closeLocationEditor();
+    renderStory();
+    renderCalendar();
+    updateStats();
+    renderMapInstance();
+    loadStatsDist();
+    jumpToTimelineEvent(event.id);
+    showToast('Location saved.', { kind: 'success' });
+  } catch (_) {
+    setLocationEditorError('Could not reach the server. Check your connection and try again.');
+  } finally {
+    locationEditorSaving = false;
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.innerHTML = '<i class="fa-solid fa-check me-1" aria-hidden="true"></i>Save location';
+    }
+  }
+}
+
 // ── Overlays (Calendar / Map / Stats) ──
+
+const overlayNavTabs: Record<string, string> = {
+  'calendar-overlay': 'calendar-tab',
+  'map-overlay': 'map-tab',
+  'stats-overlay': 'stats-tab',
+  'capsules-overlay': 'capsules-tab'
+};
+
+function openOverlayIds(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.overlay'))
+    .filter(ov => ov.style.display === 'flex')
+    .map(ov => ov.id);
+}
+
+/** Mark the header tab that belongs to the topmost open overlay (or Timeline). */
+function syncHeaderNav(): void {
+  const open = openOverlayIds();
+  const top = open[open.length - 1] || null;
+  const activeOverlay = top && overlayNavTabs[top] ? top : null;
+  Object.entries(overlayNavTabs).forEach(([overlayId, tabId]) => {
+    const tab = document.getElementById(tabId);
+    if (!tab) return;
+    const active = overlayId === activeOverlay;
+    tab.classList.toggle('is-active', active);
+    if (active) tab.setAttribute('aria-current', 'page'); else tab.removeAttribute('aria-current');
+    tab.setAttribute('aria-expanded', active ? 'true' : 'false');
+  });
+  const timelineTab = document.getElementById('timeline-tab');
+  if (timelineTab) {
+    const active = !activeOverlay;
+    timelineTab.classList.toggle('is-active', active);
+    if (active) timelineTab.setAttribute('aria-current', 'page'); else timelineTab.removeAttribute('aria-current');
+  }
+}
 
 function openOverlay(id: string): void {
   const overlay = document.getElementById(id);
@@ -1614,19 +1903,29 @@ function openOverlay(id: string): void {
     // update hash for deep link (client-side, no Go route)
     try { if (location.hash !== '#map') history.replaceState(null, '', '#map'); } catch (_) {}
   } else if (id === 'stats-overlay') {
-    const y = effectiveStatsYear();
-    const label = filterYear !== null ? String(filterYear) + (activeFilterMonth ? ' · ' + monthNames[activeFilterMonth - 1] : '') : (filteredEvents().length ? 'Filtered · ' + filteredEvents().length + ' events' : String(y));
+    const count = filteredEvents().length;
+    const filtersOn = hasActiveFilters();
+    let label: string;
+    if (filtersOn) {
+      label = 'Filtered · ' + count + (count === 1 ? ' event' : ' events');
+    } else if (filterYear !== null) {
+      label = String(filterYear) + (activeFilterMonth ? ' · ' + monthNames[activeFilterMonth - 1] : '');
+    } else {
+      label = count + (count === 1 ? ' event' : ' events');
+    }
     const yearEl = document.getElementById('stats-year');
     if (yearEl) yearEl.textContent = label;
     const cyEl = document.getElementById('contribution-year');
-    if (cyEl) cyEl.textContent = '· ' + y;
+    if (cyEl) cyEl.textContent = '· ' + effectiveStatsYear();
     loadStatsDist();
     loadContributions();
   } else if (id === 'calendar-overlay') {
+    renderCalendar();
     renderCalendarView();
   } else if (id === 'capsules-overlay') {
     loadCapsules();
   }
+  syncHeaderNav();
   // focus trap: move focus into overlay and trap Tab
   const panel = overlay.querySelector('.overlay-panel') as HTMLElement | null;
   if (panel) trapFocus(panel);
@@ -1640,12 +1939,18 @@ function closeOverlay(id: string): void {
   // release trap before checking body lock
   if (trapContainer && overlay.contains(trapContainer)) releaseFocus();
   // Keep body scroll lock while any overlay is still open.
-  const anyOpen = document.querySelectorAll('.overlay[style*="flex"]').length > 0;
+  const anyOpen = openOverlayIds().length > 0;
   if (!anyOpen) document.body.style.overflow = '';
   if (id === 'map-overlay' && window.location.hash === '#map') {
     try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) {}
   }
   if (id === 'capsules-overlay') stopCapsuleCountdown();
+  syncHeaderNav();
+}
+
+function openMemoryFromOverlay(overlayId: string, id: number): void {
+  closeOverlay(overlayId);
+  openMemory(id);
 }
 
 function openMapAt(lat: number, lng: number, _eventId?: number): void {
@@ -2069,19 +2374,33 @@ function renderLightbox(): void {
   if (counterEl) counterEl.textContent = `${lightboxIndex + 1} / ${lightboxEvents.length}`;
 
   if (descEl) {
-    const dateParts: string[] = [];
+    const dateParts: string[] = [formatDate(event.date, true)];
     if (event.start_time) {
-      dateParts.push(`<i class="fa-regular fa-clock me-1"></i>${event.start_time.substring(0, 5)}${event.end_time ? '–' + event.end_time.substring(0, 5) : ''}`);
+      dateParts.push(`<i class="fa-regular fa-clock ms-2 me-1" aria-hidden="true"></i>${event.start_time.substring(0, 5)}${event.end_time ? '–' + event.end_time.substring(0, 5) : ''}`);
     }
     if (event.location) {
-      dateParts.push(`<i class="fa-solid fa-location-dot ms-2 me-1"></i>${escapeHtml(event.location)}`);
+      dateParts.push(`<i class="fa-solid fa-location-dot ms-2 me-1" aria-hidden="true"></i>${escapeHtml(event.location)}`);
     }
-    const dateInfo = event.date + (dateParts.length ? ' ' + dateParts.join('') : '');
+    const dateInfo = dateParts.join('');
+    const caption = event.media_caption
+      ? `<div class="lightbox-caption">${escapeHtml(event.media_caption)}</div>`
+      : '';
+    const original = event.media_url
+      ? `<a class="lightbox-original" href="${escapeHtml(event.media_url)}" target="_blank" rel="noopener"><i class="fa-solid fa-arrow-up-right-from-square me-1" aria-hidden="true"></i>Open original</a>`
+      : '';
     descEl.innerHTML = `
-      <div class="lightbox-date"><i class="fa-solid fa-calendar me-1"></i>${dateInfo}</div>
+      <div class="lightbox-date"><i class="fa-solid fa-calendar me-1" aria-hidden="true"></i>${dateInfo}</div>
+      ${caption}
       ${event.description ? '<div class="lightbox-description">' + renderMarkdown(event.description) + '</div>' : ''}
+      ${original}
     `;
   }
+
+  const prevBtn = document.getElementById('lightbox-prev');
+  const nextBtn = document.getElementById('lightbox-next');
+  const multiple = lightboxEvents.length > 1;
+  if (prevBtn) prevBtn.hidden = !multiple;
+  if (nextBtn) nextBtn.hidden = !multiple;
 
   if (loaderEl) loaderEl.style.display = 'flex';
 
@@ -2127,6 +2446,31 @@ function renderLightbox(): void {
 let calendarYear: number = new Date().getFullYear();
 let calendarMonth: number = new Date().getMonth() + 1;
 let calendarEventList: TimelineEvent[] = [];
+let calendarSelectedDate: string = '';
+
+/** YYYY-MM-DD in the viewer's local timezone (event dates are local calendar days). */
+function localDateKey(date: Date): string {
+  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+}
+
+function calendarDayKeydown(e: KeyboardEvent, dateStr: string): void {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    showCalendarDay(dateStr);
+  }
+}
+
+function openCalendarEvent(id: number): void {
+  closeOverlay('calendar-overlay');
+  openMemory(id);
+}
+
+function calendarEventKeydown(e: KeyboardEvent, id: number): void {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openCalendarEvent(id);
+  }
+}
 
 function renderCalendar(): void {
   calendarEventList = filteredEvents();
@@ -2150,26 +2494,28 @@ function renderCalendarView(): void {
   let html = '';
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   dayNames.forEach(d => {
-    html += '<div class="calendar-header">' + d + '</div>';
+    html += '<div class="calendar-header" aria-hidden="true">' + d + '</div>';
   });
 
   for (let i = startDay - 1; i >= 0; i--) {
     const day = daysInPrevMonth - i;
-    html += '<div class="calendar-day other-month"><span class="day-num">' + day + '</span></div>';
+    html += '<div class="calendar-day other-month" aria-hidden="true"><span class="day-num">' + day + '</span></div>';
   }
 
-  const today = new Date();
-  const todayStr = today.toISOString().split('T')[0];
+  const todayStr = localDateKey(new Date());
 
   for (let day = 1; day <= daysInMonth; day++) {
     const dateStr = calendarYear + '-' + String(calendarMonth).padStart(2, '0') + '-' + String(day).padStart(2, '0');
     const dayEvents = calendarEventList.filter(e => e.date === dateStr);
     const isToday = dateStr === todayStr;
+    const selected = dateStr === calendarSelectedDate;
+    const label = new Date(dateStr + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+      + (dayEvents.length ? ', ' + dayEvents.length + (dayEvents.length === 1 ? ' moment' : ' moments') : ', no moments');
 
-    html += '<div class="calendar-day' + (isToday ? ' today' : '') + '" onclick="showCalendarDay(\'' + dateStr + '\')">';
+    html += '<div class="calendar-day' + (isToday ? ' today' : '') + (dayEvents.length ? ' has-events' : '') + (selected ? ' selected' : '') + '" role="button" tabindex="0" data-date="' + dateStr + '" aria-label="' + escapeHtml(label) + '" aria-pressed="' + (selected ? 'true' : 'false') + '" onclick="showCalendarDay(\'' + dateStr + '\')" onkeydown="calendarDayKeydown(event, \'' + dateStr + '\')">';
     html += '<span class="day-num">' + day + '</span>';
     if (dayEvents.length > 0) {
-      html += '<div class="event-dots">';
+      html += '<div class="event-dots" aria-hidden="true">';
       dayEvents.slice(0, 5).forEach(() => {
         html += '<span class="event-dot"></span>';
       });
@@ -2184,7 +2530,7 @@ function renderCalendarView(): void {
   const remainingCells = 7 - ((startDay + daysInMonth) % 7);
   if (remainingCells < 7) {
     for (let day = 1; day <= remainingCells; day++) {
-      html += '<div class="calendar-day other-month"><span class="day-num">' + day + '</span></div>';
+      html += '<div class="calendar-day other-month" aria-hidden="true"><span class="day-num">' + day + '</span></div>';
     }
   }
 
@@ -2216,18 +2562,25 @@ function showCalendarDay(dateStr: string): void {
   const listEl = document.getElementById('calendar-event-list');
   if (!section || !dateEl || !listEl) return;
 
+  calendarSelectedDate = dateStr;
+  document.querySelectorAll<HTMLElement>('#calendar-grid .calendar-day[data-date]').forEach(el => {
+    const selected = el.dataset.date === dateStr;
+    el.classList.toggle('selected', selected);
+    el.setAttribute('aria-pressed', selected ? 'true' : 'false');
+  });
+
   const d = new Date(dateStr + 'T12:00:00');
   dateEl.textContent = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 
   if (dayEvents.length === 0) {
-    listEl.innerHTML = '<p class="text-muted text-center py-3">No events on this day</p>';
+    listEl.innerHTML = '<p class="text-muted text-center py-3 mb-0">No moments on this day</p>';
   } else {
     listEl.innerHTML = dayEvents.map(e => {
       const mediaIcon = getMediaIcon(e.media_type);
-      return '<div class="calendar-event-item" onclick="showMedia(' + e.id + ')">'
+      return '<div class="calendar-event-item" role="button" tabindex="0" onclick="openCalendarEvent(' + e.id + ')" onkeydown="calendarEventKeydown(event, ' + e.id + ')" aria-label="Open ' + escapeHtml(e.title) + '">'
         + '<div class="fw-bold">' + escapeHtml(e.title) + '</div>'
         + '<div class="text-muted small">' + escapeHtml(e.location)
-        + (e.media_url ? ' <i class="' + mediaIcon + ' ms-1"></i>' : '')
+        + (e.media_url ? ' <i class="' + mediaIcon + ' ms-1" aria-hidden="true"></i>' : '')
         + '</div>'
         + '</div>';
     }).join('');
@@ -2377,13 +2730,30 @@ function initApp(): void {
   renderCalendarView();
   loadPersonsForFilter();
 
-  // Escape closes any open overlay.
+  // Escape closes any open overlay; "/" jumps to search from anywhere else.
   document.addEventListener('keydown', (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       document.querySelectorAll<HTMLElement>('.overlay').forEach(ov => {
         if (ov.style.display === 'flex') closeOverlay(ov.id);
       });
+    } else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      const input = document.getElementById('search-input') as HTMLInputElement | null;
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
     }
+  });
+
+  // Clear coordinate errors as soon as the user edits either field.
+  ['location-editor-lat', 'location-editor-lng'].forEach(id => {
+    document.getElementById(id)?.addEventListener('input', () => {
+      markLocationEditorInvalid(false);
+      setLocationEditorError('');
+    });
   });
 
   // Countdowns only tick while the cards are actually on screen.
@@ -2474,6 +2844,15 @@ document.addEventListener('DOMContentLoaded', initApp);
 (window as any).openOverlay = openOverlay;
 (window as any).closeOverlay = closeOverlay;
 (window as any).openMapAt = openMapAt;
+(window as any).openMemoryFromOverlay = openMemoryFromOverlay;
+(window as any).openLocationEditor = openLocationEditor;
+(window as any).closeLocationEditor = closeLocationEditor;
+(window as any).clearLocationEditorCoords = clearLocationEditorCoords;
+(window as any).useMyLocationForEvent = useMyLocationForEvent;
+(window as any).saveLocationEditor = saveLocationEditor;
+(window as any).calendarDayKeydown = calendarDayKeydown;
+(window as any).calendarEventKeydown = calendarEventKeydown;
+(window as any).openCalendarEvent = openCalendarEvent;
 (window as any).loadCapsules = loadCapsules;
 (window as any).showCapsuleConfirm = showCapsuleConfirm;
 (window as any).cancelCapsuleConfirm = cancelCapsuleConfirm;

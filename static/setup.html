@@ -263,10 +263,11 @@
     </style>
 </head>
 <body>
+    <a class="skip-to-content" href="#setup-main">Skip to account form</a>
     <button class="theme-toggle" onclick="toggleTheme()" aria-label="Toggle dark mode">
         <i class="fa-solid fa-moon" id="theme-icon"></i>
     </button>
-    <div class="setup-card">
+    <div class="setup-card" id="setup-main" tabindex="-1">
         <div class="setup-logo">
             <img src="/static/logo.svg" alt="TRACES">
             <h1>TRACES</h1>
@@ -275,16 +276,17 @@
         <form id="setup-form">
             <div id="setup-error" class="alert alert-danger d-none" role="alert"></div>
             <div class="mb-3">
-                <label class="form-label">Username</label>
-                <input type="text" class="form-control" name="username" required autofocus autocomplete="username">
+                <label class="form-label" for="setup-username">Username</label>
+                <input type="text" class="form-control" id="setup-username" name="username" required autofocus autocomplete="username">
             </div>
             <div class="mb-3">
-                <label class="form-label">Password</label>
-                <input type="password" class="form-control" name="password" required autocomplete="new-password">
+                <label class="form-label" for="setup-password">Password</label>
+                <input type="password" class="form-control" id="setup-password" name="password" required autocomplete="new-password" aria-describedby="setup-password-hint">
+                <small class="text-muted d-block mt-1" id="setup-password-hint">At least 8 characters.</small>
             </div>
             <div class="mb-3">
-                <label class="form-label">Confirm Password</label>
-                <input type="password" class="form-control" name="confirm_password" required autocomplete="new-password">
+                <label class="form-label" for="setup-confirm">Confirm Password</label>
+                <input type="password" class="form-control" id="setup-confirm" name="confirm_password" required autocomplete="new-password">
             </div>
             <button type="submit" class="btn btn-primary w-100">
                 <i class="fa-solid fa-user-plus me-2" aria-hidden="true"></i> Create Account

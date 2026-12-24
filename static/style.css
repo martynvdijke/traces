@@ -2734,3 +2734,333 @@ footer .letter-spacing-2 { letter-spacing: 0.12em; }
     border-radius: 8px;
     z-index: 9999;
 }
+
+/* ══════════════════════════════════════════════════════════════
+   POLISH PASS — location editing, feedback and small refinements
+   ══════════════════════════════════════════════════════════════ */
+
+/* Toasts stay above overlays and modals. */
+#toast-container,
+#admin-toast-container {
+    z-index: 3000;
+    max-width: min(420px, calc(100vw - 1.5rem));
+}
+
+/* Top-bar feedback */
+.header-nav-btn[aria-expanded="true"]:not(.is-active) {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: var(--primary-glow);
+}
+.header-nav-btn .tab-count {
+    pointer-events: none;
+}
+.header-utility {
+    flex: 0 0 auto;
+}
+.header-utility ul {
+    margin-bottom: 0;
+}
+
+/* Story card actions (edit location + favorite) */
+.story-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    flex-shrink: 0;
+}
+.story-loc-btn {
+    color: var(--text-muted);
+}
+.story-loc-btn:hover {
+    color: var(--primary);
+    background: var(--primary-glow);
+}
+[data-theme="dark"] .story-loc-btn:hover {
+    color: var(--primary-light);
+}
+
+/* Button-looking filter tag badges */
+button.filter-tag-badge {
+    border: 0;
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    line-height: 1.35;
+}
+button.filter-tag-badge:hover {
+    background: rgba(181, 69, 43, 0.2);
+}
+
+/* Broken story media keeps the designed fallback instead of a broken icon */
+.story-media-frame.is-broken::after {
+    content: attr(data-broken-label);
+}
+.story-media-frame.is-broken::before {
+    opacity: 0.28;
+}
+.story-media-frame.is-broken .story-play {
+    display: none;
+}
+
+/* Location picker (admin event form + timeline editor) */
+.location-picker {
+    padding: 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg);
+}
+.location-map {
+    width: 100%;
+    height: 280px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    background: var(--bg);
+    z-index: 1;
+}
+.location-map .leaflet-container {
+    font-family: var(--font-sans);
+    background: var(--bg);
+}
+.location-map-fallback {
+    height: 100%;
+    min-height: 140px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 1rem;
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+}
+.location-map-wrap {
+    border-radius: var(--radius);
+}
+.location-hint {
+    min-height: 1.25em;
+    transition: color 0.15s;
+}
+.location-hint.is-error {
+    color: #B91C1C;
+}
+.location-hint.is-success {
+    color: #2F855A;
+}
+[data-theme="dark"] .location-hint.is-error {
+    color: #FCA5A5;
+}
+[data-theme="dark"] .location-hint.is-success {
+    color: #86EFAC;
+}
+.location-pin-icon {
+    background: transparent;
+    border: none;
+}
+.location-pin {
+    display: flex;
+    width: 32px;
+    height: 36px;
+    align-items: center;
+    justify-content: center;
+    color: var(--primary);
+    font-size: 30px;
+    filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.3));
+}
+[data-theme="dark"] .location-pin {
+    color: var(--primary-light);
+}
+.location-picker-buttons {
+    min-height: 38px;
+}
+.location-editor-panel {
+    width: min(94vw, 700px);
+}
+.location-editor-subtitle {
+    margin-top: 0.2rem;
+    max-width: 52ch;
+}
+.location-editor-actions {
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1.25rem;
+}
+.location-editor-panel .location-map {
+    height: 300px;
+}
+
+/* Calendar day focus + selected day */
+.calendar-day[role="button"] {
+    cursor: pointer;
+}
+.calendar-day.selected {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+    background: var(--primary-glow);
+}
+.calendar-day:focus-visible,
+.calendar-event-item[role="button"]:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+}
+[data-theme="dark"] .calendar-day.selected {
+    background: rgba(181, 69, 43, 0.22);
+}
+
+/* Lightbox caption + original-file link */
+.lightbox-caption {
+    margin-top: 0.45rem;
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.88);
+}
+.lightbox-original {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.65rem;
+    padding: 0.3rem 0.65rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #FFD9A0;
+    font-size: 0.78rem;
+    font-weight: 650;
+    text-decoration: none;
+}
+.lightbox-original:hover {
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.5);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+/* Map popup action */
+.map-popup-btn {
+    margin-top: 0.5rem;
+    font-size: 0.75rem;
+    padding: 0.25rem 0.6rem;
+}
+
+/* Admin: favorite toggle as a real button */
+.event-fav-btn {
+    border: 0;
+    background: transparent;
+    padding: 0.25rem 0.35rem;
+    border-radius: 8px;
+    cursor: pointer;
+    line-height: 1;
+}
+.event-fav-btn:hover {
+    background: var(--primary-glow);
+}
+
+/* Admin header theme toggle */
+.admin-header .theme-toggle {
+    width: 38px;
+    height: 38px;
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.22);
+    color: #fff;
+}
+.admin-header .theme-toggle:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.32);
+    color: #fff;
+}
+
+/* Make the Rhythm charts visible: percentage heights need a sized parent. */
+.stats-bar,
+.weekday-bar {
+    flex: 0 0 auto;
+    width: 100%;
+}
+.stats-bar-chart > div,
+.weekday-chart > div {
+    height: 100%;
+    justify-content: flex-end;
+}
+.stats-bar {
+    max-height: calc(100% - 38px);
+}
+.weekday-bar {
+    max-height: calc(100% - 26px);
+}
+
+/* Bootstrap button bridge: pull primary/outline buttons into the warm palette
+   (Bootstrap 5.3 compiles literal hex values, so the :root vars alone don't). */
+.btn-primary {
+    --bs-btn-color: #fff;
+    --bs-btn-bg: var(--primary);
+    --bs-btn-border-color: var(--primary);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--primary-dark);
+    --bs-btn-hover-border-color: var(--primary-dark);
+    --bs-btn-focus-shadow-rgb: 181, 69, 43;
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--primary-dark);
+    --bs-btn-active-border-color: var(--primary-dark);
+    --bs-btn-disabled-color: #fff;
+    --bs-btn-disabled-bg: var(--primary);
+    --bs-btn-disabled-border-color: var(--primary);
+}
+.btn-outline-primary {
+    --bs-btn-color: var(--primary);
+    --bs-btn-border-color: var(--primary);
+    --bs-btn-hover-color: #fff;
+    --bs-btn-hover-bg: var(--primary);
+    --bs-btn-hover-border-color: var(--primary);
+    --bs-btn-focus-shadow-rgb: 181, 69, 43;
+    --bs-btn-active-color: #fff;
+    --bs-btn-active-bg: var(--primary-dark);
+    --bs-btn-active-border-color: var(--primary-dark);
+    --bs-btn-disabled-color: var(--primary);
+    --bs-btn-disabled-border-color: var(--primary);
+}
+.btn-outline-secondary {
+    --bs-btn-color: var(--text-muted);
+    --bs-btn-border-color: var(--border);
+    --bs-btn-hover-color: var(--primary);
+    --bs-btn-hover-bg: var(--primary-glow);
+    --bs-btn-hover-border-color: var(--primary);
+    --bs-btn-active-color: var(--primary);
+    --bs-btn-active-bg: var(--primary-glow);
+    --bs-btn-active-border-color: var(--primary);
+}
+#map-placeholder {
+    position: relative;
+    z-index: 600;
+}
+
+@media (max-width: 576px) {
+    .site-header .site-nav .header-primary-nav {
+        mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+        -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+    }
+    .site-header .site-nav .header-utility {
+        width: 100%;
+        justify-content: space-between;
+    }
+    .site-header .site-nav .header-utility ul {
+        width: auto;
+        justify-content: flex-start;
+    }
+    .site-header .site-nav .header-utility #theme-toggle {
+        margin-left: 0;
+    }
+    .location-map {
+        height: 220px;
+    }
+    .location-editor-panel .location-map {
+        height: 240px;
+    }
+    .location-editor-actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+    .location-editor-actions .btn {
+        width: 100%;
+    }
+    .location-picker {
+        padding: 0.7rem;
+    }
+}
