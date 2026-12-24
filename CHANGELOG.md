@@ -1,3 +1,10 @@
+# [2.13.0](https://github.com/martynvdijke/traces/compare/v2.12.0...v2.13.0) (2026-12-24)
+
+
+### Features
+
+* **mcp:** add read-only MCP server ([#164](https://github.com/martynvdijke/traces/issues/164)) ([574d425](https://github.com/martynvdijke/traces/commit/574d42596d907e11c9fcf9bff5aec7a0b8f02472))
+
 # [2.12.0](https://github.com/martynvdijke/traces/compare/v2.11.9...v2.12.0) (2026-12-24)
 
 
