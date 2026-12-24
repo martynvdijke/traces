@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/cast/cast_button.dart';
+import '../../core/cast/cast_models.dart';
 import '../../data/api/server_url.dart';
 import '../../data/models/timeline_event.dart';
 
@@ -60,12 +62,14 @@ class _MediaLightboxState extends State<MediaLightbox> {
   @override
   Widget build(BuildContext context) {
     final item = widget.items[_index];
+    final castMedia = castMediaForEvent(item, widget.baseUrl);
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: Text('${_index + 1} / ${widget.items.length}'),
+        actions: [CastButton(media: castMedia)],
         leading: IconButton(
           icon: const Icon(Icons.close),
           tooltip: 'Close',
