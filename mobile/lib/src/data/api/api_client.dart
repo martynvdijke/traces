@@ -104,7 +104,8 @@ class ApiClient {
       options.headers['Cookie'] = 'session=$session';
     }
     final method = options.method.toUpperCase();
-    final isMutation = method != 'GET' && method != 'HEAD' && method != 'OPTIONS';
+    final isMutation =
+        method != 'GET' && method != 'HEAD' && method != 'OPTIONS';
     final token = _csrfToken;
     if (isMutation && token != null && token.isNotEmpty) {
       options.headers['X-CSRF-Token'] = token;
@@ -134,9 +135,13 @@ class ApiClient {
 
   // --- Authentication -------------------------------------------------------
 
+  /// Whether the server still needs its first admin account.
+  ///
+  /// `/api/check-setup` reports `setup: true` once an admin already exists, so
+  /// the app-facing "setup required" flag is the inverse.
   Future<bool> checkSetup() async {
     final data = await getJson('/api/check-setup');
-    return data is Map && data['setup'] == true;
+    return data is Map && data['setup'] == false;
   }
 
   Future<Map<String, dynamic>> fetchServerConfig() async {
@@ -240,12 +245,15 @@ class ApiClient {
     required String appVersion,
   }) async {
     await _send(
-      () => _dio.post<dynamic>('/api/push/devices', data: {
-        'token': token,
-        'platform': platform,
-        'device_name': deviceName,
-        'app_version': appVersion,
-      }),
+      () => _dio.post<dynamic>(
+        '/api/push/devices',
+        data: {
+          'token': token,
+          'platform': platform,
+          'device_name': deviceName,
+          'app_version': appVersion,
+        },
+      ),
     );
   }
 
@@ -287,7 +295,9 @@ class ApiClient {
       final multipart = await MultipartFile.fromFile(
         filePath,
         filename: filename ?? fileName(filePath),
-        contentType: guessContentType(filePath) ?? MediaType('application', 'octet-stream'),
+        contentType:
+            guessContentType(filePath) ??
+            MediaType('application', 'octet-stream'),
       );
       final form = FormData.fromMap({field: multipart, 'media_type': field});
       final response = await _dio.post<dynamic>(
