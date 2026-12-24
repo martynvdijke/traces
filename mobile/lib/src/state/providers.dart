@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../data/api/api_client.dart';
+import '../data/api/device_pairing.dart';
 import '../data/models/event_filter.dart';
 import '../data/models/event_stats.dart';
 import '../data/models/map_data.dart';
@@ -30,6 +32,20 @@ final authControllerProvider = NotifierProvider<AuthController, AuthState>(
 /// lifetime; the session cookie is mutated in place on login/logout.
 final apiClientProvider = Provider<ApiClient>(
   (ref) => ref.watch(authControllerProvider.notifier).client,
+);
+
+/// Public client for the 6-character device pairing endpoints.
+final devicePairingClientProvider = Provider<DevicePairingClient>(
+  (ref) => DevicePairingClient(),
+);
+
+/// Opens the pairing verification URL in the system browser. Kept behind a
+/// provider so widget tests can avoid the platform plugin.
+typedef PairingBrowserOpener = Future<bool> Function(Uri uri);
+
+final pairingBrowserOpenerProvider = Provider<PairingBrowserOpener>(
+  (ref) =>
+      (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
 );
 
 final eventsRepositoryProvider = Provider<EventsRepository>(

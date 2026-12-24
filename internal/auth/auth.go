@@ -192,6 +192,12 @@ type Service struct {
 
 	loginMu       sync.Mutex
 	loginAttempts map[string]*loginAttempt
+
+	deviceMu           sync.Mutex
+	deviceStarts       map[string][]int64
+	devicePolls        map[string][]int64
+	deviceApproveFails map[string][]int64
+	deviceLastPoll     map[string]int64
 }
 
 const (

@@ -410,6 +410,16 @@ func main() {
 		}
 	}
 
+	// Device pairing login (Device Pairing v1). Public JSON endpoints and the
+	// signed-in browser approval page; registered before SPA/static fallbacks
+	// and outside the session/CSRF JSON group. The approval handlers validate
+	// the browser session and form CSRF token themselves.
+	r.POST("/auth/device/start", authSvc.HandleDeviceStart)
+	r.POST("/auth/device/poll", authSvc.HandleDevicePoll)
+	r.GET("/auth/device", authSvc.HandleDevicePage)
+	r.POST("/auth/device/approve", authSvc.HandleDeviceApprove)
+	r.POST("/auth/device/deny", authSvc.HandleDeviceDeny)
+
 	// Read-only MCP server (Streamable HTTP, JSON-RPC 2.0). Registered outside
 	// the session/CSRF group before static SPA routes; bearer-only auth.
 	mcpSvc := mcp.New(db)

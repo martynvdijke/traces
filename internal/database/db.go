@@ -381,6 +381,19 @@ func CreateTables(db *sql.DB) {
 			revoked_at TEXT DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id)`,
+		`CREATE TABLE IF NOT EXISTS device_authorizations (
+			device_code_hash TEXT PRIMARY KEY,
+			user_code_hash TEXT NOT NULL UNIQUE,
+			device_name TEXT NOT NULL DEFAULT '',
+			ip TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL,
+			user_id INTEGER NULL,
+			approved_at INTEGER NULL,
+			denied_at INTEGER NULL,
+			consumed_at INTEGER NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_device_authorizations_expires_at ON device_authorizations(expires_at)`,
 	}
 
 	for _, q := range queries {
@@ -730,6 +743,22 @@ func RunMigration(db *sql.DB, fromVersion int) error {
 			revoked_at TEXT DEFAULT ''
 		)`)
 		migExec(`CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id)`)
+	case 30:
+		// 6-character device pairing login (Device Pairing v1). Only SHA-256
+		// hashes of the device code and normalized user code are stored.
+		migExec(`CREATE TABLE IF NOT EXISTS device_authorizations (
+			device_code_hash TEXT PRIMARY KEY,
+			user_code_hash TEXT NOT NULL UNIQUE,
+			device_name TEXT NOT NULL DEFAULT '',
+			ip TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			expires_at INTEGER NOT NULL,
+			user_id INTEGER NULL,
+			approved_at INTEGER NULL,
+			denied_at INTEGER NULL,
+			consumed_at INTEGER NULL
+		)`)
+		migExec(`CREATE INDEX IF NOT EXISTS idx_device_authorizations_expires_at ON device_authorizations(expires_at)`)
 	}
 	return migErr
 }
