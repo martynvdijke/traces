@@ -55,7 +55,8 @@ Play requires both an in-app path and a web URL for account deletion:
 
 - In app: Settings (gear) → Data & privacy → Delete my account → type `DELETE`.
 - Web: `https://traces.vandijke.xyz/account/delete`, with an email fallback for
-  users who cannot sign in.
+  users who cannot sign in. Signed-in visitors also see a "Delete my account"
+  button on that page, which calls the same `DELETE /api/me` endpoint.
 
 The web page and the app both use the same server-side deletion service. Review
 the exact semantics in [`docs/legal.md`](legal.md#account-deletion).
@@ -138,8 +139,8 @@ that track early; it is independent of the code.
 3. `/privacy`, `/terms` and `/account/delete` return 200 on the production host.
 4. `DEMO_USER_ENABLED=true` on the production host and the demo login works from
    a clean install with no saved server URL.
-5. Deletion tested end to end with the demo account: app flow, web flow, and the
-   email fallback.
+5. Deletion tested end to end with the demo account: app flow, the signed-in
+   button on `/account/delete`, and the email fallback.
 6. Data safety answers match the deployed configuration (especially whether
    Umami/OTLP/SMTP are enabled).
 7. The Play listing links the privacy policy and the deletion URL.

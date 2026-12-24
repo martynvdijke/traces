@@ -460,6 +460,7 @@
             color: var(--text-muted);
         }
         .delete-self__status.is-error { color: var(--legal-link); }
+        .delete-self[hidden] { display: none; }
 
         .delete-grid {
             display: grid;
@@ -562,7 +563,7 @@
             <p class="legal-eyebrow">Account &middot; Data deletion</p>
             <h1>Delete your TRACES account</h1>
             <p class="legal-lede">You can delete your account and the memories stored with it at any time. This page explains how to do it, what is removed, and what may remain.</p>
-            <p class="legal-updated"><span>Last updated:</span> <time datetime="2026-11">November 2026</time></p>
+            <p class="legal-updated"><span>Last updated:</span> <time datetime="2026-12">December 2026</time></p>
         </div>
 
         <div class="delete-alert" role="note">
@@ -589,8 +590,8 @@
                         <h3>In the TRACES app</h3>
                         <ol>
                             <li>Open TRACES and sign in.</li>
-                            <li>Go to <strong>Settings &rarr; Account</strong>.</li>
-                            <li>Choose <strong>Delete account</strong>.</li>
+                            <li>Go to <strong>Settings &rarr; Data &amp; privacy</strong>.</li>
+                            <li>Choose <strong>Delete my account</strong>.</li>
                             <li>Type <code>DELETE</code> to confirm.</li>
                         </ol>
                         <p class="delete-step__note">If you cannot find Settings, update the app to the latest version from Google Play.</p>
@@ -730,6 +731,7 @@
         button.addEventListener('click', function () {
             if (!csrfToken) return;
             button.disabled = true;
+            button.setAttribute('aria-busy', 'true');
             setStatus('Deleting your account\u2026', false);
 
             fetch('/api/me', {
@@ -753,10 +755,12 @@
                 return res.json().catch(function () { return {}; }).then(function (data) {
                     setStatus((data && data.error) || 'Deletion failed. Please try again or email the operator.', true);
                     button.disabled = false;
+                    button.removeAttribute('aria-busy');
                 });
             }).catch(function () {
                 setStatus('Deletion failed. Check your connection and try again, or email the operator.', true);
                 button.disabled = false;
+                button.removeAttribute('aria-busy');
             });
         });
     })();

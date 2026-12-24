@@ -43,7 +43,8 @@ The same deletion service backs every entry point:
 |---|---|---|
 | Android app | Settings → Data & privacy → Delete my account | Requires typing `DELETE`; calls `DELETE /api/me` |
 | HTTP API | `DELETE /api/me` with `{"confirm":"DELETE"}` | Used by the app; CSRF token required |
-| Web session | `POST /settings/account/delete` | Form-friendly variant, CSRF protected |
+| Deletion page (signed in) | Button on `GET /account/delete` | Shown only when `GET /api/csrf-token` succeeds; posts `DELETE /api/me` |
+| Form API | `POST /settings/account/delete` | Form-friendly variant of the same service, CSRF protected; no built-in web form posts to it |
 | Admin panel | `DELETE /api/users?id=<id>` | Admin-only; reuses the same hard delete |
 
 `internal/auth/account.go` performs the deletion in one transaction:
