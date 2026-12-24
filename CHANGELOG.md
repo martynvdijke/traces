@@ -1,3 +1,10 @@
+# [2.15.0](https://github.com/martynvdijke/traces/compare/v2.14.0...v2.15.0) (2026-12-24)
+
+
+### Features
+
+* **mobile:** add Chromecast casting via Cast SDK ([#166](https://github.com/martynvdijke/traces/issues/166)) ([cc76f32](https://github.com/martynvdijke/traces/commit/cc76f324566c97b86f4674e5851799a02da7327e))
+
 # [2.14.0](https://github.com/martynvdijke/traces/compare/v2.13.0...v2.14.0) (2026-12-24)
 
 
