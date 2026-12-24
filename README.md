@@ -117,6 +117,7 @@ task prepush
 |----------|-------------|---------|
 | `PORT` | HTTP port | `6270` |
 | `DOCKER` | Run in Docker mode | `false` |
+| `TRACES_MCP_TOKEN` | Bearer token for the read-only MCP server (`POST /api/mcp`); when set, grants admin-wide read scope | — |
 | `PUBLIC_MODE` | Allow unauthenticated access to public events | `false` |
 | `GOTIFY_URL` | Gotify server URL for notifications | — |
 | `GOTIFY_TOKEN` | Gotify app token | — |
@@ -159,7 +160,7 @@ reader at `/metrics`. The following environment variables are read:
 | `OTEL_METRICS_EXPORTER` | Set to `none` to disable **metrics only** |
 | `OTEL_LOGS_EXPORTER` | Set to `none` to disable **logs only** |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | `grpc` (default) or `http/protobuf` |
-| `OTEL_SERVICE_NAME` | Service name | 
+| `OTEL_SERVICE_NAME` | Service name |
 | `OTEL_RESOURCE_ATTRIBUTES` | Comma-separated resource attributes |
 | `OTEL_TRACES_SAMPLER` | `always_on`, `always_off`, `traceidratio`, `parentbased_*` |
 | `OTEL_TRACES_SAMPLER_ARG` | Ratio for the `*traceidratio` samplers |
@@ -253,6 +254,7 @@ traces/
 | `POST` | `/api/gotify/test` | Yes | Test notification |
 | `POST` | `/api/login` | No | Admin login |
 | `POST` | `/api/logout` | No | Admin logout |
+| `POST` | `/api/mcp` | Bearer | Read-only MCP server (Streamable HTTP, JSON-RPC 2.0) |
 
 > **OpenAPI:** `GET /api-docs` returns the single committed OpenAPI document
 > (`docs/swagger.json`).
@@ -260,6 +262,63 @@ traces/
 > **Breaking (docs endpoints):** the Swagger UI (`/swagger/*any`) and the `/docs`
 > redirect have been removed, and `/api-docs` now returns the current generated
 > specification instead of the previous stale copy.
+
+## MCP Server
+
+TRACES exposes a read-only [Model Context Protocol](https://modelcontextprotocol.io/)
+server over Streamable HTTP at `POST /api/mcp`. It speaks JSON-RPC 2.0 and is
+**bearer-only**: cookies, browser sessions, CSRF tokens and OIDC redirects are
+not used on this route. Requests with a missing or invalid token receive `401`
+with `WWW-Authenticate: Bearer`; non-POST methods receive `405` with
+`Allow: POST`.
+
+Set `TRACES_MCP_TOKEN` on the server and send the same value as
+`Authorization: Bearer <token>`. The comparison is constant-time. The operator
+token maps to the first user for ownership-sensitive reads and has admin scope
+across users (sealed capsules and deleted events stay hidden). Optionally,
+SHA-256-hashed per-user bearer tokens can be stored in the `api_tokens` table
+(`user_id`, `token_hash`, optional `expires_at` / `revoked_at`); such a token is
+bound to that user and sees their own private events plus public events, never
+another user's private events. The env token is the supported deployment path.
+
+Available read-only tools:
+
+| Tool | Description |
+|------|-------------|
+| `list_events` | Visible timeline events with year, month, date range, tag, person, media type, location, sort, limit and offset filters |
+| `search_events` | Text search over title, description, location and person name, with the same filters |
+| `get_event` | One visible event with its linked people |
+| `year_stats` | Visible-event totals, locations, people, media/geo counts and breakdowns by month, media type and year |
+| `tag_frequency` | Tag counts across visible events for a year |
+| `list_persons` | People associated with visible events, with visible event counts |
+
+Limits are clamped (default 50, max 200; offset max 100000), request bodies are
+capped at 4 MiB, and JSON-RPC batches are rejected. Responses include both a
+JSON text block and `structuredContent`; bearer tokens, share tokens and
+passwords are never exposed.
+
+Example OpenCode remote MCP configuration:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "traces": {
+        "type": "remote",
+        "url": "https://traces.vandijke.xyz/api/mcp",
+        "headers": {
+          "Authorization": "Bearer {env:TRACES_MCP_TOKEN}"
+        },
+        "oauth": false,
+        "disabled": false
+      }
+    }
+  }
+}
+```
+
+Export `TRACES_MCP_TOKEN` in the environment where OpenCode runs (the same
+secret configured on the TRACES server).
 
 ## Philosophy
 

@@ -370,6 +370,17 @@ func CreateTables(db *sql.DB) {
 			created_at TEXT DEFAULT CURRENT_TIMESTAMP,
 			last_seen TEXT DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`CREATE TABLE IF NOT EXISTS api_tokens (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL,
+			name TEXT DEFAULT '',
+			token_hash TEXT UNIQUE NOT NULL,
+			created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+			last_used_at TEXT DEFAULT '',
+			expires_at TEXT DEFAULT '',
+			revoked_at TEXT DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id)`,
 	}
 
 	for _, q := range queries {
@@ -706,6 +717,19 @@ func RunMigration(db *sql.DB, fromVersion int) error {
 			used_at INTEGER
 		)`)
 		migExec(`CREATE INDEX IF NOT EXISTS idx_mobile_auth_codes_expires_at ON mobile_auth_codes(expires_at)`)
+	case 29:
+		// Read-only MCP bearer tokens (SHA-256 hashes; plaintext never stored).
+		migExec(`CREATE TABLE IF NOT EXISTS api_tokens (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id INTEGER NOT NULL,
+			name TEXT DEFAULT '',
+			token_hash TEXT UNIQUE NOT NULL,
+			created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+			last_used_at TEXT DEFAULT '',
+			expires_at TEXT DEFAULT '',
+			revoked_at TEXT DEFAULT ''
+		)`)
+		migExec(`CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens(user_id)`)
 	}
 	return migErr
 }
