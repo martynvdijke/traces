@@ -1,3 +1,10 @@
+# [2.14.0](https://github.com/martynvdijke/traces/compare/v2.13.0...v2.14.0) (2026-12-24)
+
+
+### Features
+
+* **auth:** add 6-character device pairing login ([#165](https://github.com/martynvdijke/traces/issues/165)) ([dc3a08a](https://github.com/martynvdijke/traces/commit/dc3a08a35aff9087eea3f2e14f3c4ca926699094))
+
 # [2.13.0](https://github.com/martynvdijke/traces/compare/v2.12.0...v2.13.0) (2026-12-24)
 
 
