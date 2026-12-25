@@ -1,3 +1,11 @@
+## [2.16.2](https://github.com/martynvdijke/traces/compare/v2.16.1...v2.16.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* **android:** compile against Android 37 for Cast SDK 23 ([1de2eab](https://github.com/martynvdijke/traces/commit/1de2eab7b3b3c831583027ddb1d01dd37d7b7272))
+* **deps:** update dependency com.google.android.gms:play-services-cast-framework to v23 ([5d01e0f](https://github.com/martynvdijke/traces/commit/5d01e0f49453240dc70276b47afb6a37699507f9))
+
 ## [2.16.1](https://github.com/martynvdijke/traces/compare/v2.16.0...v2.16.1) (2026-12-25)
 
 # [2.16.0](https://github.com/martynvdijke/traces/compare/v2.15.0...v2.16.0) (2026-12-25)
