@@ -17,7 +17,9 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "xyz.vandijke.traces"
-    compileSdk = flutter.compileSdkVersion
+    // play-services-cast-framework 23 depends on mediarouter 1.9.0-beta01,
+    // which requires compiling against Android 37 or newer.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -89,7 +91,5 @@ flutter {
 }
 
 dependencies {
-    // 23.0.0 pulls androidx.mediarouter 1.9.0-beta01, which requires
-    // compileSdk 37 while the Flutter toolchain currently compiles against 36.
-    implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
+    implementation("com.google.android.gms:play-services-cast-framework:23.0.0")
 }
