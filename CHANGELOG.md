@@ -1,3 +1,10 @@
+# [2.16.0](https://github.com/martynvdijke/traces/compare/v2.15.0...v2.16.0) (2026-12-25)
+
+
+### Features
+
+* **mcp:** add safe write tools with REST-parity scoping ([#167](https://github.com/martynvdijke/traces/issues/167)) ([8d3d7c9](https://github.com/martynvdijke/traces/commit/8d3d7c9e6a69b161c6f49d63319d27531199fd66))
+
 # [2.15.0](https://github.com/martynvdijke/traces/compare/v2.14.0...v2.15.0) (2026-12-24)
 
 
