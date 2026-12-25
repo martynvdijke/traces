@@ -117,7 +117,7 @@ task prepush
 |----------|-------------|---------|
 | `PORT` | HTTP port | `6270` |
 | `DOCKER` | Run in Docker mode | `false` |
-| `TRACES_MCP_TOKEN` | Bearer token for the read-only MCP server (`POST /api/mcp`); when set, grants admin-wide read scope | — |
+| `TRACES_MCP_TOKEN` | Bearer token for the MCP server (`POST /api/mcp`); when set, grants admin-wide scope | — |
 | `PUBLIC_MODE` | Allow unauthenticated access to public events | `false` |
 | `GOTIFY_URL` | Gotify server URL for notifications | — |
 | `GOTIFY_TOKEN` | Gotify app token | — |
@@ -254,7 +254,7 @@ traces/
 | `POST` | `/api/gotify/test` | Yes | Test notification |
 | `POST` | `/api/login` | No | Admin login |
 | `POST` | `/api/logout` | No | Admin logout |
-| `POST` | `/api/mcp` | Bearer | Read-only MCP server (Streamable HTTP, JSON-RPC 2.0) |
+| `POST` | `/api/mcp` | Bearer | MCP server (Streamable HTTP, JSON-RPC 2.0) |
 
 > **OpenAPI:** `GET /api-docs` returns the single committed OpenAPI document
 > (`docs/swagger.json`).
@@ -265,7 +265,7 @@ traces/
 
 ## MCP Server
 
-TRACES exposes a read-only [Model Context Protocol](https://modelcontextprotocol.io/)
+TRACES exposes a [Model Context Protocol](https://modelcontextprotocol.io/)
 server over Streamable HTTP at `POST /api/mcp`. It speaks JSON-RPC 2.0 and is
 **bearer-only**: cookies, browser sessions, CSRF tokens and OIDC redirects are
 not used on this route. Requests with a missing or invalid token receive `401`
@@ -281,7 +281,7 @@ SHA-256-hashed per-user bearer tokens can be stored in the `api_tokens` table
 bound to that user and sees their own private events plus public events, never
 another user's private events. The env token is the supported deployment path.
 
-Available read-only tools:
+Available read tools:
 
 | Tool | Description |
 |------|-------------|
@@ -291,6 +291,23 @@ Available read-only tools:
 | `year_stats` | Visible-event totals, locations, people, media/geo counts and breakdowns by month, media type and year |
 | `tag_frequency` | Tag counts across visible events for a year |
 | `list_persons` | People associated with visible events, with visible event counts |
+
+Available write tools (same ownership, visibility, admin, capsule and validation
+rules as the web API; excluded destructive/system/account/secret operations are
+not exposed):
+
+| Tool | Description |
+|------|-------------|
+| `create_event` / `update_event` / `delete_event` | Create, update and soft-delete events with the caller forced as creator on create, event_people replacement on update, capsule reveal_at validation and owner/admin rules |
+| `restore_events` | Restore soft-deleted events owned by the caller (or any as admin) |
+| `toggle_favorite` | Toggle favorite state for an owned event (or any as admin) |
+| `batch_update_events` | Delete, add tags or set people on owned events (or any as admin); `permanent_delete` and `set_user` are not exposed |
+| `save_person` / `delete_person` | Manage global people and unlink them from events |
+| `save_collection` / `delete_collection` | Manage global collections |
+| `add_event_to_collection` / `remove_event_from_collection` | Link or unlink visible events in a collection |
+| `save_template` / `delete_template` / `apply_template` | Manage global templates and create an owned event from one |
+| `unseal_capsule` | Open a sealed capsule early (owner or admin) |
+| `create_share_link` | Create an expiring share token for owned visible events (or any as admin) |
 
 Limits are clamped (default 50, max 200; offset max 100000), request bodies are
 capped at 4 MiB, and JSON-RPC batches are rejected. Responses include both a

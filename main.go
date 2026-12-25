@@ -420,9 +420,10 @@ func main() {
 	r.POST("/auth/device/approve", authSvc.HandleDeviceApprove)
 	r.POST("/auth/device/deny", authSvc.HandleDeviceDeny)
 
-	// Read-only MCP server (Streamable HTTP, JSON-RPC 2.0). Registered outside
+	// MCP server (Streamable HTTP, JSON-RPC 2.0). Registered outside
 	// the session/CSRF group before static SPA routes; bearer-only auth.
 	mcpSvc := mcp.New(db)
+	mcpSvc.SetIntegrations(integrationsSvc)
 	r.Any("/api/mcp", mcpSvc.AuthMiddleware(), mcpSvc.Handle)
 
 	adminHTMX := r.Group("/api/admin")
