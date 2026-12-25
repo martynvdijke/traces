@@ -410,7 +410,7 @@ func TestMCP_AuthAndTransport(t *testing.T) {
 		t.Errorf("ping: Cache-Control = %q", wp.Header().Get("Cache-Control"))
 	}
 
-	// tools/list exposes the read-only tool set.
+	// tools/list exposes the read tools plus the safe write tool set.
 	wl := postRaw(t, fx.router, fx.operatorToken, `{"jsonrpc":"2.0","id":4,"method":"tools/list"}`)
 	if wl.Code != http.StatusOK {
 		t.Fatalf("tools/list: expected 200, got %d", wl.Code)
@@ -432,6 +432,13 @@ func TestMCP_AuthAndTransport(t *testing.T) {
 	wantTools := map[string]bool{
 		"list_events": true, "search_events": true, "get_event": true,
 		"year_stats": true, "tag_frequency": true, "list_persons": true,
+		"create_event": true, "update_event": true, "delete_event": true,
+		"restore_events": true, "toggle_favorite": true, "batch_update_events": true,
+		"save_person": true, "delete_person": true,
+		"save_collection": true, "delete_collection": true,
+		"add_event_to_collection": true, "remove_event_from_collection": true,
+		"save_template": true, "delete_template": true, "apply_template": true,
+		"unseal_capsule": true, "create_share_link": true,
 	}
 	if len(list.Tools) != len(wantTools) {
 		t.Errorf("tools/list returned %d tools, want %d", len(list.Tools), len(wantTools))

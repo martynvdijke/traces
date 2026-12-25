@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"traces/internal/auth"
+	"traces/internal/integrations"
 )
 
 const (
@@ -34,12 +35,16 @@ var mcpSupportedProtocols = []string{
 	"2025-11-25",
 }
 
-// Service serves the read-only MCP endpoint and its bearer middleware.
+// Service serves the MCP endpoint and its bearer middleware.
 type Service struct {
-	db *sql.DB
+	db           *sql.DB
+	integrations *integrations.Service
 }
 
 func New(db *sql.DB) *Service { return &Service{db: db} }
+
+// SetIntegrations wires optional best-effort notifications into write tools.
+func (s *Service) SetIntegrations(i *integrations.Service) { s.integrations = i }
 
 // scope is the authenticated identity a tool call is executed as.
 type scope struct {
@@ -241,7 +246,7 @@ func (s *Service) dispatch(ctx context.Context, sc scope, req rpcRequest) (any, 
 				"name":    mcpServerName,
 				"version": mcpServerVersion,
 			},
-			"instructions": "Read-only access to TRACES timeline events, people, tags and yearly statistics. Results are scoped to the bearer token's owner: private events are visible only to their owner, while public events are visible to everyone; the operator token has admin scope across users. No write operations are exposed.",
+			"instructions": "Access to TRACES timeline events, people, tags, templates, collections and yearly statistics. Reads are scoped to the bearer token's owner: private events are visible only to their owner, while public events are visible to everyone; the operator token has admin scope across users. Write tools enforce the same ownership, visibility and capsule rules as the web API; destructive system, account, secret and configuration operations are not exposed.",
 		}, nil
 
 	case "ping":

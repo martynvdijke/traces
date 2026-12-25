@@ -65,7 +65,7 @@ func toolDefinitions() []map[string]any {
 		"maxLength":   200,
 		"description": "Text to search in title, description, location and person name.",
 	}
-	return []map[string]any{
+	readTools := []map[string]any{
 		{
 			"name":        "list_events",
 			"description": "List timeline events visible to the authenticated identity. Own private events and public events are included; another user's private events and sealed capsules are never returned. Supports year, month, date range, tag, person, media type, location, sort, limit and offset filters.",
@@ -108,6 +108,7 @@ func toolDefinitions() []map[string]any {
 			}),
 		},
 	}
+	return append(readTools, writeToolDefinitions()...)
 }
 
 func toolExists(name string) bool {
@@ -133,6 +134,40 @@ func (s *Service) callTool(ctx context.Context, sc scope, name string, rawArgs j
 		return s.toolTagFrequency(ctx, sc, rawArgs)
 	case "list_persons":
 		return s.toolListPersons(ctx, sc, rawArgs)
+	case "create_event":
+		return s.toolCreateEvent(ctx, sc, rawArgs)
+	case "update_event":
+		return s.toolUpdateEvent(ctx, sc, rawArgs)
+	case "delete_event":
+		return s.toolDeleteEvent(ctx, sc, rawArgs)
+	case "restore_events":
+		return s.toolRestoreEvents(ctx, sc, rawArgs)
+	case "toggle_favorite":
+		return s.toolToggleFavorite(ctx, sc, rawArgs)
+	case "batch_update_events":
+		return s.toolBatchUpdateEvents(ctx, sc, rawArgs)
+	case "save_person":
+		return s.toolSavePerson(ctx, sc, rawArgs)
+	case "delete_person":
+		return s.toolDeletePerson(ctx, sc, rawArgs)
+	case "save_collection":
+		return s.toolSaveCollection(ctx, sc, rawArgs)
+	case "delete_collection":
+		return s.toolDeleteCollection(ctx, sc, rawArgs)
+	case "add_event_to_collection":
+		return s.toolAddEventToCollection(ctx, sc, rawArgs)
+	case "remove_event_from_collection":
+		return s.toolRemoveEventFromCollection(ctx, sc, rawArgs)
+	case "save_template":
+		return s.toolSaveTemplate(ctx, sc, rawArgs)
+	case "delete_template":
+		return s.toolDeleteTemplate(ctx, sc, rawArgs)
+	case "apply_template":
+		return s.toolApplyTemplate(ctx, sc, rawArgs)
+	case "unseal_capsule":
+		return s.toolUnsealCapsule(ctx, sc, rawArgs)
+	case "create_share_link":
+		return s.toolCreateShareLink(ctx, sc, rawArgs)
 	default:
 		return nil, fmt.Errorf("unknown tool: %s", name)
 	}
