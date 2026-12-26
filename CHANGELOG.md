@@ -1,3 +1,10 @@
+## [2.16.4](https://github.com/martynvdijke/traces/compare/v2.16.3...v2.16.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update all non-major dependencies ([63a4108](https://github.com/martynvdijke/traces/commit/63a4108d3980e12a0d0f09fbf567bb13a68e0449))
+
 ## [2.16.3](https://github.com/martynvdijke/traces/compare/v2.16.2...v2.16.3) (2026-12-26)
 
 
