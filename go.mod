@@ -7,7 +7,7 @@ require github.com/mattn/go-sqlite3 v1.14.55
 require (
 	github.com/chai2010/webp v1.4.0
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/nfnt/resize v0.0.0-20180221191011-83c6a9932646
 	github.com/prometheus/client_golang v1.25.0
 	github.com/rwcarlsen/goexif v0.0.0-20190401172101-9e8deecbddbd
