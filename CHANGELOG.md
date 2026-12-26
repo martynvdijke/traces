@@ -1,3 +1,10 @@
+## [2.16.3](https://github.com/martynvdijke/traces/compare/v2.16.2...v2.16.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* **play-store:** publish releases to the closed testing track by default ([3990b94](https://github.com/martynvdijke/traces/commit/3990b940eb25dc59e526a8a97aea2c4f006e2e6e))
+
 ## [2.16.2](https://github.com/martynvdijke/traces/compare/v2.16.1...v2.16.2) (2026-12-25)
 
 
