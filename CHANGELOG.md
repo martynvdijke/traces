@@ -1,3 +1,10 @@
+# [2.18.0](https://github.com/martynvdijke/traces/compare/v2.17.0...v2.18.0) (2026-12-28)
+
+
+### Features
+
+* save captured camera photos to device gallery ([#173](https://github.com/martynvdijke/traces/issues/173)) ([f4d5b69](https://github.com/martynvdijke/traces/commit/f4d5b69b49db84dc5f8db5cec4c9bc973826d166))
+
 # [2.17.0](https://github.com/martynvdijke/traces/compare/v2.16.5...v2.17.0) (2026-12-28)
 
 
