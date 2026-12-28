@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/models"
 )
@@ -102,11 +103,15 @@ func (s *Service) AuthMiddleware() gin.HandlerFunc {
 		}
 		if env := strings.TrimSpace(os.Getenv(mcpTokenEnv)); env != "" && tokenEqual(raw, env) {
 			s.setIdentity(c, s.operatorUserID(), "Operator", true)
+			c.Set(audit.CtxKeyActorType, "api_token")
+			c.Set(audit.CtxKeyAuthMethod, "bearer")
 			c.Next()
 			return
 		}
 		if userID, ok := s.lookupToken(raw); ok {
 			s.setIdentity(c, userID, fmt.Sprintf("User %d", userID), auth.IsAdminDB(s.db, userID))
+			c.Set(audit.CtxKeyActorType, "user")
+			c.Set(audit.CtxKeyAuthMethod, "api_token")
 			c.Next()
 			return
 		}

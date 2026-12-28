@@ -149,6 +149,7 @@ async function init(): Promise<void> {
   });
 
   initLogViewer();
+  initAuditViewer();
 }
 
 function populateYearFilter(): void {
@@ -2718,6 +2719,140 @@ function initLogViewer(): void {
   });
 }
 
+// ---- AUDIT VIEWER ----
+let auditCurrentPage = 0;
+const auditPageSize = 50;
+let auditTotal = 0;
+
+function formatAuditTimestamp(ts: string): string {
+  try {
+    return new Date(ts).toLocaleString();
+  } catch (e) {
+    return ts;
+  }
+}
+
+function auditBadgeHtml(outcome: string): string {
+  const cls = outcome === 'success' ? 'text-success' : outcome === 'denied' ? 'text-warning' : 'text-danger';
+  return '<span class="fw-semibold ' + cls + '">' + escapeHtml(outcome || '') + '</span>';
+}
+
+function auditField(id: string): string {
+  const el = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null;
+  return el ? el.value.trim() : '';
+}
+
+async function loadAudit(): Promise<void> {
+  const params = new URLSearchParams();
+  params.set('limit', String(auditPageSize));
+  params.set('offset', String(auditCurrentPage * auditPageSize));
+  const fields: [string, string][] = [
+    ['audit-filter-actor', 'actor'],
+    ['audit-filter-action', 'action'],
+    ['audit-filter-entity-type', 'entity_type'],
+    ['audit-filter-entity-id', 'entity_id'],
+    ['audit-filter-ip', 'ip'],
+    ['audit-filter-status', 'status'],
+    ['audit-filter-from', 'from'],
+    ['audit-filter-to', 'to'],
+  ];
+  for (const [id, name] of fields) {
+    const v = auditField(id);
+    if (v) params.set(name, v);
+  }
+
+  const tbody = document.getElementById('audit-list');
+  const countEl = document.getElementById('audit-count');
+  try {
+    const res = await fetch('/api/audit?' + params.toString());
+    if (!res.ok) throw new Error('request failed');
+    const data = await res.json();
+    auditTotal = Number(data.total || 0);
+    const entries: any[] = data.entries || [];
+    if (countEl) countEl.textContent = '(' + auditTotal + ')';
+    if (!tbody) return;
+
+    if (!entries.length) {
+      tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4"><i class="fa-solid fa-inbox me-2" aria-hidden="true"></i>No audit entries found</td></tr>';
+    } else {
+      tbody.innerHTML = entries.map((entry: any) => {
+        const metaStr = entry.metadata && Object.keys(entry.metadata).length
+          ? '<pre>' + escapeHtml(JSON.stringify(entry.metadata, null, 2)) + '</pre>'
+          : '';
+        const detailsId = 'audit-detail-' + entry.id;
+        const actor = escapeHtml(entry.actor_username || '(anonymous)')
+          + (entry.actor_role ? ' <span class="text-muted">(' + escapeHtml(entry.actor_role) + ')</span>' : '')
+          + (entry.actor_type ? '<div class="text-muted" style="font-size:0.7rem">' + escapeHtml(entry.actor_type) + (entry.actor_id ? ' #' + escapeHtml(entry.actor_id) : '') + '</div>' : '');
+        const ipAuth = escapeHtml(entry.ip || '—') + '<div class="text-muted" style="font-size:0.7rem">' + escapeHtml(entry.auth_method || '') + '</div>';
+        const entity = escapeHtml(entry.entity_type || '') + (entry.entity_id ? ' #' + escapeHtml(entry.entity_id) : '');
+        const ua = entry.user_agent ? '<div class="text-muted mt-1" style="font-size:0.7rem">UA: ' + escapeHtml(entry.user_agent) + '</div>' : '';
+        return '<tr>'
+          + '<td class="small text-muted font-monospace" style="font-size:0.75rem">' + formatAuditTimestamp(entry.created_at) + '</td>'
+          + '<td class="small">' + actor + '</td>'
+          + '<td class="small font-monospace" style="font-size:0.75rem">' + ipAuth + '</td>'
+          + '<td class="small font-monospace" style="font-size:0.75rem">' + escapeHtml(entry.action) + '</td>'
+          + '<td class="small">' + entity + '</td>'
+          + '<td class="small">' + escapeHtml(entry.summary) + '</td>'
+          + '<td>' + auditBadgeHtml(entry.outcome) + '</td>'
+          + '<td>' + (metaStr
+            ? '<span class="log-detail-toggle" onclick="toggleAuditDetail(\'' + detailsId + '\')"><i class="fa-solid fa-caret-right me-1" aria-hidden="true"></i>Details</span>'
+            : '<span class="text-muted small">—</span>') + '</td>'
+          + '</tr>'
+          + (metaStr ? '<tr id="' + detailsId + '" class="log-metadata"><td colspan="8" class="p-0"><div class="p-2">' + metaStr + ua + '</div></td></tr>' : '');
+      }).join('');
+    }
+    updateAuditPagination();
+  } catch (e) {
+    if (tbody) tbody.innerHTML = '<tr><td colspan="8" class="text-center text-danger py-4">Failed to load audit entries</td></tr>';
+  }
+}
+
+function toggleAuditDetail(id: string): void {
+  const row = document.getElementById(id);
+  if (row) row.classList.toggle('show');
+}
+
+function updateAuditPagination(): void {
+  const pagination = document.getElementById('audit-pagination');
+  if (!pagination) return;
+  pagination.style.display = '';
+  const prevBtn = document.getElementById('audit-prev-btn') as HTMLButtonElement;
+  const nextBtn = document.getElementById('audit-next-btn') as HTMLButtonElement;
+  if (prevBtn) prevBtn.disabled = auditCurrentPage === 0;
+  if (nextBtn) nextBtn.disabled = (auditCurrentPage + 1) * auditPageSize >= auditTotal;
+  const pageInfo = document.getElementById('audit-page-info');
+  if (pageInfo) {
+    const start = auditTotal === 0 ? 0 : auditCurrentPage * auditPageSize + 1;
+    const end = Math.min(auditTotal, (auditCurrentPage + 1) * auditPageSize);
+    pageInfo.textContent = 'Showing ' + start + '–' + end + ' of ' + auditTotal + ' (page ' + (auditCurrentPage + 1) + ')';
+  }
+}
+
+function applyAuditFilters(): void {
+  auditCurrentPage = 0;
+  loadAudit();
+}
+
+function loadAuditPrev(): void {
+  if (auditCurrentPage > 0) {
+    auditCurrentPage--;
+    loadAudit();
+  }
+}
+
+function loadAuditNext(): void {
+  if ((auditCurrentPage + 1) * auditPageSize < auditTotal) {
+    auditCurrentPage++;
+    loadAudit();
+  }
+}
+
+function initAuditViewer(): void {
+  document.getElementById('audit-tab')?.addEventListener('shown.bs.tab', () => {
+    loadAudit();
+  });
+}
+
 init();
 
 (window as any).logout = logout;
@@ -2851,3 +2986,8 @@ function emptyTrash(): void {
 (window as any).loadLogsNext = loadLogsNext;
 (window as any).debouncedLogSearch = debouncedLogSearch;
 (window as any).toggleLogDetail = toggleLogDetail;
+(window as any).loadAudit = loadAudit;
+(window as any).applyAuditFilters = applyAuditFilters;
+(window as any).loadAuditPrev = loadAuditPrev;
+(window as any).loadAuditNext = loadAuditNext;
+(window as any).toggleAuditDetail = toggleAuditDetail;

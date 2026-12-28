@@ -1,11 +1,13 @@
 package events
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -33,15 +35,18 @@ func (s *Service) SaveCollection(c *gin.Context) {
 	var col models.Collection
 	if err := c.ShouldBindJSON(&col); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "collection.save.failure", EntityType: "collection", Summary: actorName(c) + " sent an invalid collection payload", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if col.Name == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Name is required"})
+		s.audit(c, audit.Entry{Action: "collection.save.failure", EntityType: "collection", Summary: actorName(c) + " tried to save a collection without a name", Metadata: audit.Meta("reason", "name_required"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if col.Color == "" {
 		col.Color = models.DefaultColor
 	}
+	created := col.ID == 0
 	if col.ID == 0 {
 		result, err := s.DB.Exec("INSERT INTO collections (name, description, color) VALUES (?, ?, ?)", col.Name, col.Description, col.Color)
 		if err != nil {
@@ -59,6 +64,15 @@ func (s *Service) SaveCollection(c *gin.Context) {
 	}
 	col.CreatedAt = time.Now().Format(time.RFC3339)
 	c.JSON(http.StatusOK, col)
+	verb, action := "updated", "collection.update"
+	if created {
+		verb, action = "created", "collection.create"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "collection", EntityID: strconv.Itoa(col.ID),
+		Summary:  fmt.Sprintf("%s %s collection #%d (%s)", actorName(c), verb, col.ID, col.Name),
+		Metadata: audit.Meta("name", col.Name, "description", col.Description), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) DeleteCollection(c *gin.Context) {
@@ -68,13 +82,21 @@ func (s *Service) DeleteCollection(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid collection ID"})
 		return
 	}
+	var name string
+	_ = s.DB.QueryRow("SELECT name FROM collections WHERE id = ?", id).Scan(&name)
 	s.DB.Exec("DELETE FROM collection_events WHERE collection_id=?", id)
 	_, err = s.DB.Exec("DELETE FROM collections WHERE id=?", id)
 	if err != nil {
 		httpx.ServerError(c, err)
+		s.audit(c, audit.Entry{Action: "collection.delete.failure", EntityType: "collection", EntityID: strconv.Itoa(id), Summary: actorName(c) + " failed to delete collection #" + strconv.Itoa(id), Metadata: audit.Meta("name", name, "reason", "store_failed"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "collection.delete", EntityType: "collection", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted collection #%d (%s)", actorName(c), id, name),
+		Metadata: audit.Meta("name", name), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) GetCollectionEvents(c *gin.Context) {
@@ -122,6 +144,11 @@ func (s *Service) AddEventToCollection(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "collection.event.add", EntityType: "collection", EntityID: strconv.Itoa(colID),
+		Summary:  fmt.Sprintf("%s added event #%d to collection #%d", actorName(c), input.EventID, colID),
+		Metadata: audit.Meta("collection_id", colID, "event_id", input.EventID), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) RemoveEventFromCollection(c *gin.Context) {
@@ -143,4 +170,9 @@ func (s *Service) RemoveEventFromCollection(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "collection.event.remove", EntityType: "collection", EntityID: strconv.Itoa(colID),
+		Summary:  fmt.Sprintf("%s removed event #%d from collection #%d", actorName(c), eventID, colID),
+		Metadata: audit.Meta("collection_id", colID, "event_id", eventID), Outcome: audit.OutcomeSuccess,
+	})
 }

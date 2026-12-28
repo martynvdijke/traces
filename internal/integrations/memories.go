@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -152,6 +153,7 @@ func (s *Service) SaveMemoriesConfig(c *gin.Context) {
 		s.log.Log("info", "memories", "Memories settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "memories", cfg.Enabled, audit.Meta("days_window", cfg.DaysWindow, "email_enabled", cfg.EmailEnabled))
 }
 
 func (s *Service) SendMemoriesEmailHandler(c *gin.Context) {
@@ -261,6 +263,11 @@ func (s *Service) SendMemoriesEmailHandler(c *gin.Context) {
 			s.log.Log("error", "memories", "Failed to send memories email: "+lastErr.Error(), nil)
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to send email"})
+		s.audit(c, audit.Entry{
+			Action: "integration.memories.send", EntityType: "integration", EntityID: "memories",
+			Summary:  auditActorName(c) + " failed to send memories email",
+			Metadata: audit.Meta("memories", len(memories), "recipients", len(recipients)), Outcome: audit.OutcomeFailure,
+		})
 		return
 	}
 
@@ -268,4 +275,9 @@ func (s *Service) SendMemoriesEmailHandler(c *gin.Context) {
 		s.log.Log("info", "memories", fmt.Sprintf("Sent %d memories via email to %d recipient(s)", len(memories), sent), nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message": fmt.Sprintf("Sent %d memories via email to %d recipient(s)", len(memories), sent)})
+	s.audit(c, audit.Entry{
+		Action: "integration.memories.send", EntityType: "integration", EntityID: "memories",
+		Summary:  fmt.Sprintf("%s sent %d memories to %d recipient(s)", auditActorName(c), len(memories), sent),
+		Metadata: audit.Meta("memories", len(memories), "recipients", len(recipients), "sent", sent), Outcome: audit.OutcomeSuccess,
+	})
 }

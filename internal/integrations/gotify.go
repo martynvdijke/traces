@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -52,6 +53,7 @@ func (s *Service) SaveGotifyConfig(c *gin.Context) {
 		s.log.Log("info", "gotify", "Gotify settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "gotify", cfg.Enabled, audit.Meta("url", cfg.URL))
 }
 
 // TestGotify checks Gotify connectivity.
@@ -77,8 +79,10 @@ func (s *Service) TestGotify(c *gin.Context) {
 	defer resp.Body.Close()
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Notification sent successfully"})
+		s.auditTest(c, "gotify", audit.OutcomeSuccess, "sent a Gotify test notification", nil)
 	} else {
 		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Gotify returned %d", resp.StatusCode)})
+		s.auditTest(c, "gotify", audit.OutcomeFailure, "Gotify test failed", audit.Meta("upstream_status", resp.StatusCode))
 	}
 }
 

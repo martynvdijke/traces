@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/attribute"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/httpx"
 	"traces/internal/models"
@@ -325,8 +326,8 @@ func (s *Service) GetWrapped(c *gin.Context) {
 
 	var topEventTitle string
 	var topEventDate string
-	s.DB.QueryRow(`SELECT title, event_date FROM timeline_events 
-		WHERE (deleted_at IS NULL OR deleted_at = '') AND strftime('%Y', event_date)=?`+models.RevealVisibleSQL("timeline_events")+` 
+	s.DB.QueryRow(`SELECT title, event_date FROM timeline_events
+		WHERE (deleted_at IS NULL OR deleted_at = '') AND strftime('%Y', event_date)=?`+models.RevealVisibleSQL("timeline_events")+`
 		ORDER BY (LENGTH(description) - LENGTH(REPLACE(description, ' ', '')) + 1) DESC LIMIT 1`, year).Scan(&topEventTitle, &topEventDate)
 
 	var longestStreak int
@@ -363,8 +364,8 @@ func (s *Service) GetWrapped(c *gin.Context) {
 	}
 
 	var mostTagsTitle, mostTags string
-	s.DB.QueryRow(`SELECT title, tags FROM timeline_events 
-		WHERE (deleted_at IS NULL OR deleted_at = '') AND strftime('%Y', event_date)=? AND tags != ''`+models.RevealVisibleSQL("timeline_events")+` 
+	s.DB.QueryRow(`SELECT title, tags FROM timeline_events
+		WHERE (deleted_at IS NULL OR deleted_at = '') AND strftime('%Y', event_date)=? AND tags != ''`+models.RevealVisibleSQL("timeline_events")+`
 		ORDER BY (LENGTH(tags) - LENGTH(REPLACE(tags, ',', '')) + 1) DESC LIMIT 1`, year).Scan(&mostTagsTitle, &mostTags)
 
 	tagCount := 0
@@ -476,6 +477,12 @@ func (s *Service) CreateShareLink(c *gin.Context) {
 		s.Integrations.SendGotifyNotification("New share link created", fmt.Sprintf("Expires: %s", expires.Format("2006-01-02")))
 	}
 	c.JSON(http.StatusOK, gin.H{"token": token, "expires": expires.Format("2006-01-02")})
+	s.audit(c, audit.Entry{
+		Action: "share.create", EntityType: "share_link",
+		Summary:  fmt.Sprintf("%s created a share link for %d event(s)", actorName(c), len(input.EventIDs)),
+		Metadata: audit.Meta("event_ids", input.EventIDs, "year", input.Year, "days", input.Days, "expires", expires.Format("2006-01-02")),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) GetShareLink(c *gin.Context) {
@@ -504,7 +511,7 @@ func (s *Service) GetShareLink(c *gin.Context) {
 
 func (s *Service) GetMapData(c *gin.Context) {
 	year := c.Query("year")
-	query := `SELECT id, title, description, event_date, location, media_type, media_url, thumbnail, latitude, longitude 
+	query := `SELECT id, title, description, event_date, location, media_type, media_url, thumbnail, latitude, longitude
 		FROM timeline_events WHERE (deleted_at IS NULL OR deleted_at = '') AND latitude IS NOT NULL AND longitude IS NOT NULL AND latitude != 0 AND longitude != 0` + models.RevealVisibleSQL("timeline_events")
 	args := []any{}
 
@@ -731,4 +738,16 @@ func (s *Service) FetchWeather(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, weather)
+	entry := audit.Entry{
+		Action: "weather.fetch", EntityType: "weather",
+		Summary:  fmt.Sprintf("%s fetched weather for %s", actorName(c), input.Date),
+		Metadata: audit.Meta("event_id", input.EventID, "date", input.Date, "condition", condition, "temperature", weather.Temperature),
+		Outcome:  audit.OutcomeSuccess,
+	}
+	if input.EventID > 0 {
+		entry.EntityType = "event"
+		entry.EntityID = strconv.Itoa(input.EventID)
+		entry.Summary = fmt.Sprintf("%s refreshed weather on event #%d for %s", actorName(c), input.EventID, input.Date)
+	}
+	s.audit(c, entry)
 }

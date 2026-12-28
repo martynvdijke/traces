@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -82,8 +83,10 @@ func (s *Service) SavePerson(c *gin.Context) {
 	var p models.Person
 	if err := c.ShouldBindJSON(&p); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "person.save.failure", EntityType: "person", Summary: actorName(c) + " sent an invalid person payload", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
+	created := p.ID == 0
 	if p.ID == 0 {
 		result, err := s.DB.Exec("INSERT INTO persons (name, avatar_url, bio, birth_date, color) VALUES (?, ?, ?, ?, ?)",
 			p.Name, p.AvatarURL, p.Bio, p.BirthDate, p.Color)
@@ -104,6 +107,18 @@ func (s *Service) SavePerson(c *gin.Context) {
 		s.Integrations.SendGotifyNotification(fmt.Sprintf("Person updated: %s", p.Name), p.Bio)
 	}
 	c.JSON(http.StatusOK, p)
+	verb := "updated"
+	action := "person.update"
+	if created {
+		verb = "created"
+		action = "person.create"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "person", EntityID: strconv.Itoa(p.ID),
+		Summary:  fmt.Sprintf("%s %s person #%d (%s)", actorName(c), verb, p.ID, p.Name),
+		Metadata: audit.Meta("name", p.Name, "birth_date", p.BirthDate, "color", p.Color),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) DeletePerson(c *gin.Context) {
@@ -111,6 +126,7 @@ func (s *Service) DeletePerson(c *gin.Context) {
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid person ID"})
+		s.audit(c, audit.Entry{Action: "person.delete.failure", EntityType: "person", Summary: actorName(c) + " supplied an invalid person id", Metadata: audit.Meta("reason", "invalid_id"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	var name string
@@ -120,8 +136,14 @@ func (s *Service) DeletePerson(c *gin.Context) {
 	_, err = s.DB.Exec("DELETE FROM persons WHERE id=?", id)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete person"})
+		s.audit(c, audit.Entry{Action: "person.delete.failure", EntityType: "person", EntityID: strconv.Itoa(id), Summary: actorName(c) + " failed to delete person #" + strconv.Itoa(id), Metadata: audit.Meta("reason", "store_failed"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	s.Integrations.SendGotifyNotification(fmt.Sprintf("Person deleted: %s", name), "")
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "person.delete", EntityType: "person", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted person #%d (%s)", actorName(c), id, name),
+		Metadata: audit.Meta("name", name), Outcome: audit.OutcomeSuccess,
+	})
 }

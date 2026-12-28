@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -50,6 +51,7 @@ func (s *Service) SaveBGGConfig(c *gin.Context) {
 		s.log.Log("info", "bgg", "BGG settings saved", map[string]interface{}{"username": cfg.Username})
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "bgg", cfg.Enabled, audit.Meta("username", cfg.Username))
 }
 
 // TestBGG checks that the configured username resolves against BGG XMLAPI2.
@@ -95,6 +97,7 @@ func (s *Service) TestBGG(c *gin.Context) {
 		s.log.Log("info", "bgg", "BGG connection test successful", map[string]interface{}{"username": username})
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message": fmt.Sprintf("Connected to BGG (%s) — %d plays on first page", username, len(plays.Plays))})
+	s.auditTest(c, "bgg", audit.OutcomeSuccess, "tested the BGG connection for "+username, audit.Meta("username", username, "plays_on_page", len(plays.Plays)))
 }
 
 type bggPlaysXML struct {
@@ -146,6 +149,12 @@ func (s *Service) SyncBGGHandler(c *gin.Context) {
 			s.log.Log("error", "bgg", "BGG sync failed: "+err.Error(), nil)
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{
+			Action: "integration.bgg.sync", EntityType: "integration", EntityID: "bgg",
+			Summary:  auditActorName(c) + " BGG sync failed for " + s.bggUsername,
+			Metadata: audit.Meta("username", s.bggUsername, "reason", err.Error()),
+			Outcome:  audit.OutcomeFailure,
+		})
 		return
 	}
 	now := time.Now().Format(time.RFC3339)
@@ -155,6 +164,12 @@ func (s *Service) SyncBGGHandler(c *gin.Context) {
 		s.log.Log("info", "bgg", fmt.Sprintf("BGG sync completed: %d imported, %d skipped", result.Imported, result.Skipped), nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "imported": result.Imported, "skipped": result.Skipped, "total": result.Total, "message": fmt.Sprintf("Imported %d new plays (%d already present)", result.Imported, result.Skipped)})
+	s.audit(c, audit.Entry{
+		Action: "integration.bgg.sync", EntityType: "integration", EntityID: "bgg",
+		Summary:  fmt.Sprintf("%s synced BGG plays for %s (%d imported, %d skipped)", auditActorName(c), s.bggUsername, result.Imported, result.Skipped),
+		Metadata: audit.Meta("username", s.bggUsername, "imported", result.Imported, "skipped", result.Skipped, "total", result.Total),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 type bggSyncResult struct {
@@ -337,4 +352,9 @@ func (s *Service) SeedBGGForTest(c *gin.Context) {
 	}
 	id, _ := res.LastInsertId()
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "id": id, "title": title, "source_ref": ref, "date": date})
+	s.audit(c, audit.Entry{
+		Action: "integration.bgg.seed", EntityType: "event", EntityID: fmt.Sprintf("%d", id),
+		Summary:  fmt.Sprintf("%s seeded BGG test event #%d (%s)", auditActorName(c), id, title),
+		Metadata: audit.Meta("title", title, "game", game, "date", date), Outcome: audit.OutcomeSuccess,
+	})
 }

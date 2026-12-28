@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -49,6 +50,7 @@ func (s *Service) SaveImmichConfig(c *gin.Context) {
 		s.log.Log("info", "immich", "Immich settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "immich", cfg.Enabled, audit.Meta("url", cfg.URL))
 }
 
 func (s *Service) TestImmich(c *gin.Context) {
@@ -75,12 +77,14 @@ func (s *Service) TestImmich(c *gin.Context) {
 			s.log.Log("info", "immich", "Immich connection test successful", nil)
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Connected to Immich successfully"})
+		s.auditTest(c, "immich", audit.OutcomeSuccess, "tested the Immich connection", nil)
 	} else {
 		body, _ := io.ReadAll(resp.Body)
 		if s.log != nil {
 			s.log.Log("error", "immich", "Immich connection test failed: "+string(body), nil)
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Immich returned %d: %s", resp.StatusCode, string(body))})
+		s.auditTest(c, "immich", audit.OutcomeFailure, "Immich connection test failed", audit.Meta("upstream_status", resp.StatusCode))
 	}
 }
 
@@ -236,4 +240,9 @@ func (s *Service) ImportImmichMemories(c *gin.Context) {
 	}
 	s.SendGotifyNotification(fmt.Sprintf("Imported %d memories from Immich", count), "")
 	c.JSON(http.StatusOK, gin.H{"imported": count, "message": fmt.Sprintf("Successfully imported %d memories from Immich", count)})
+	s.audit(c, audit.Entry{
+		Action: "integration.immich.import", EntityType: "event",
+		Summary:  fmt.Sprintf("%s imported %d event(s) from Immich memories", auditActorName(c), count),
+		Metadata: audit.Meta("requested", len(assetIDs), "imported", count), Outcome: audit.OutcomeSuccess,
+	})
 }

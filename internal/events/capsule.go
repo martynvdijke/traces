@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/integrations"
 	"traces/internal/models"
@@ -80,6 +82,7 @@ func (s *Service) UnsealCapsule(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&req); err != nil || req.ID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "id is required"})
+		s.audit(c, audit.Entry{Action: "capsule.unseal.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid capsule unseal request", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 
@@ -94,6 +97,7 @@ func (s *Service) UnsealCapsule(c *gin.Context) {
 	).Scan(&title, &revealAt, &ownerID)
 	if err == sql.ErrNoRows {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		s.audit(c, audit.Entry{Action: "capsule.unseal.failure", EntityType: "event", EntityID: strconv.Itoa(req.ID), Summary: actorName(c) + " tried to unseal missing event #" + strconv.Itoa(req.ID), Metadata: audit.Meta("reason", "not_found"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if err != nil {
@@ -102,10 +106,12 @@ func (s *Service) UnsealCapsule(c *gin.Context) {
 	}
 	if !cu.IsAdmin && int64(ownerID) != cu.ID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You may only open your own capsules"})
+		s.audit(c, audit.Entry{Action: "capsule.unseal", EntityType: "event", EntityID: strconv.Itoa(req.ID), Summary: actorName(c) + " tried to unseal another account's capsule #" + strconv.Itoa(req.ID), Metadata: audit.Meta("title", title, "reason", "not_owner"), Outcome: audit.OutcomeDenied})
 		return
 	}
 	if revealAt == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Event is not a sealed capsule"})
+		s.audit(c, audit.Entry{Action: "capsule.unseal.failure", EntityType: "event", EntityID: strconv.Itoa(req.ID), Summary: actorName(c) + " tried to unseal event #" + strconv.Itoa(req.ID) + " which is not sealed", Metadata: audit.Meta("title", title, "reason", "not_sealed"), Outcome: audit.OutcomeFailure})
 		return
 	}
 
@@ -126,6 +132,11 @@ func (s *Service) UnsealCapsule(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"id": req.ID, "title": title, "revealed_at": now})
+	s.audit(c, audit.Entry{
+		Action: "capsule.unseal", EntityType: "event", EntityID: strconv.Itoa(req.ID),
+		Summary:  fmt.Sprintf("%s unsealed time capsule #%d (%s) early", actorName(c), req.ID, title),
+		Metadata: audit.Meta("title", title, "planned_reveal_at", revealAt, "revealed_at", now), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 // RevealDueCapsules marks every due capsule as revealed and notifies its owner

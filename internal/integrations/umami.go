@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -40,4 +41,5 @@ func (s *Service) SaveUmamiConfig(c *gin.Context) {
 		s.log.Log("info", "umami", "Umami settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "umami", cfg.Enabled, audit.Meta("url", cfg.URL, "site_id", cfg.SiteID))
 }

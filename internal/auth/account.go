@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -74,15 +76,33 @@ func (s *Service) DeleteOwnAccount(c *gin.Context) {
 	cu := GetCurrentUser(c)
 	if cu.ID == 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": ErrLegacyAdmin.Error()})
+		s.audit(c, audit.Entry{
+			Action: "account.delete", EntityType: "user", EntityID: "0",
+			Summary:  cu.Name + " attempted to delete the legacy administrator account",
+			Metadata: audit.Meta("reason", "legacy_admin_protected"),
+			Outcome:  audit.OutcomeDenied,
+		})
 		return
 	}
 	if deleteConfirmation(c) != "DELETE" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": `Type DELETE to confirm account deletion`})
+		s.audit(c, audit.Entry{
+			Action: "account.delete", EntityType: "user", EntityID: strconv.FormatInt(cu.ID, 10),
+			Summary:  cu.Name + " attempted account deletion without confirmation",
+			Metadata: audit.Meta("reason", "confirmation_missing"),
+			Outcome:  audit.OutcomeFailure,
+		})
 		return
 	}
 	deletedEvents, err := s.DeleteAccount(cu.ID)
 	if err != nil {
 		s.writeDeleteError(c, err)
+		s.audit(c, audit.Entry{
+			Action: "account.delete", EntityType: "user", EntityID: strconv.FormatInt(cu.ID, 10),
+			Summary:  cu.Name + " failed to delete own account: " + err.Error(),
+			Metadata: audit.Meta("reason", err.Error()),
+			Outcome:  audit.OutcomeFailure,
+		})
 		return
 	}
 	// DeleteAccount already revoked every session for the user; clear the
@@ -97,6 +117,12 @@ func (s *Service) DeleteOwnAccount(c *gin.Context) {
 		"status":         "ok",
 		"deleted_events": deletedEvents,
 		"message":        "Your account and personal timeline data have been deleted.",
+	})
+	s.audit(c, audit.Entry{
+		Action: "account.delete", EntityType: "user", EntityID: strconv.FormatInt(cu.ID, 10),
+		Summary:  cu.Name + " deleted their own account and " + strconv.Itoa(deletedEvents) + " event(s)",
+		Metadata: audit.Meta("username", cu.Name, "deleted_events", deletedEvents),
+		Outcome:  audit.OutcomeSuccess,
 	})
 }
 
@@ -255,6 +281,16 @@ func (s *Service) ExportOwnAccount(c *gin.Context) {
 	}
 	c.Header("Content-Disposition", `attachment; filename="traces-export.json"`)
 	c.JSON(http.StatusOK, export)
+	s.audit(c, audit.Entry{
+		Action: "account.export", EntityType: "user", EntityID: strconv.FormatInt(cu.ID, 10),
+		Summary: cu.Name + " exported their account data",
+		Metadata: audit.Meta(
+			"events", len(export.Events),
+			"persons", len(export.Persons),
+			"templates", len(export.EventTemplates),
+		),
+		Outcome: audit.OutcomeSuccess,
+	})
 }
 
 // BuildAccountExport collects the requester's account, own events, related

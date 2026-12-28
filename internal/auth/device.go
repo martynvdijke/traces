@@ -17,11 +17,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 )
 
@@ -370,6 +372,11 @@ func (s *Service) HandleDeviceStart(c *gin.Context) {
 	if !s.deviceStartAllowed(ip, now) {
 		c.Header("Retry-After", "60")
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "rate_limit_exceeded", "error_description": "Too many device login requests"})
+		s.audit(c, audit.Entry{
+			ActorType: "device", AuthMethod: "device", Action: "auth.device.start", EntityType: "device",
+			Summary: "device pairing start rate limited", Metadata: audit.Meta("reason", "rate_limited"),
+			Outcome: audit.OutcomeDenied,
+		})
 		return
 	}
 
@@ -394,9 +401,21 @@ func (s *Service) HandleDeviceStart(c *gin.Context) {
 	start, err := s.startDeviceAuthorization(deviceBaseURL(c), ip, deviceName)
 	if err != nil {
 		httpx.ServerError(c, err)
+		s.audit(c, audit.Entry{
+			ActorType: "device", ActorUsername: deviceName, AuthMethod: "device", Action: "auth.device.start",
+			EntityType: "device", Summary: "device pairing start failed for '" + deviceName + "'",
+			Metadata: audit.Meta("device_name", deviceName, "reason", "store_failed"),
+			Outcome:  audit.OutcomeFailure,
+		})
 		return
 	}
 	c.JSON(http.StatusOK, start)
+	s.audit(c, audit.Entry{
+		ActorType: "device", ActorUsername: deviceName, AuthMethod: "device", Action: "auth.device.start",
+		EntityType: "device", Summary: "device '" + deviceName + "' requested pairing",
+		Metadata: audit.Meta("device_name", deviceName, "expires_in", start.ExpiresIn),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 type deviceAuthRow struct {
@@ -454,6 +473,11 @@ func (s *Service) HandleDevicePoll(c *gin.Context) {
 	if !s.devicePollAllowed(ip, now) {
 		c.Header("Retry-After", "60")
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "rate_limit_exceeded", "error_description": "Too many poll requests"})
+		s.audit(c, audit.Entry{
+			ActorType: "device", AuthMethod: "device", Action: "auth.device.poll.failure", EntityType: "device",
+			Summary: "device pairing poll rate limited", Metadata: audit.Meta("reason", "rate_limited"),
+			Outcome: audit.OutcomeDenied,
+		})
 		return
 	}
 
@@ -478,18 +502,26 @@ func (s *Service) HandleDevicePoll(c *gin.Context) {
 	}
 	if row == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant", "error_description": "Unknown or expired device code"})
+		s.audit(c, audit.Entry{
+			ActorType: "device", AuthMethod: "device", Action: "auth.device.poll.failure", EntityType: "device",
+			Summary: "device pairing poll with unknown code", Metadata: audit.Meta("reason", "unknown_code"),
+			Outcome: audit.OutcomeFailure,
+		})
 		return
 	}
 
 	switch row.state(now) {
 	case "consumed":
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_grant"})
+		s.audit(c, audit.Entry{ActorType: "device", AuthMethod: "device", Action: "auth.device.poll.failure", EntityType: "device", Summary: "device pairing poll with consumed code", Metadata: audit.Meta("device_name", row.deviceName, "reason", "consumed"), Outcome: audit.OutcomeFailure})
 		return
 	case "expired":
 		c.JSON(http.StatusBadRequest, gin.H{"error": "expired_token"})
+		s.audit(c, audit.Entry{ActorType: "device", AuthMethod: "device", Action: "auth.device.poll.failure", EntityType: "device", Summary: "device pairing poll with expired code", Metadata: audit.Meta("device_name", row.deviceName, "reason", "expired"), Outcome: audit.OutcomeFailure})
 		return
 	case "denied":
 		c.JSON(http.StatusBadRequest, gin.H{"error": "access_denied"})
+		s.audit(c, audit.Entry{ActorType: "device", AuthMethod: "device", Action: "auth.device.poll.failure", EntityType: "device", Summary: "device pairing poll denied by account holder", Metadata: audit.Meta("device_name", row.deviceName, "reason", "denied"), Outcome: audit.OutcomeDenied})
 		return
 	case "pending":
 		if s.devicePollTooFast(hash, now) {
@@ -575,6 +607,17 @@ func (s *Service) HandleDevicePoll(c *gin.Context) {
 		"csrf":        csrf,
 		"expires_in":  s.sessionMaxAge(),
 		"user":        user,
+	})
+	actorType := "user"
+	if user.Role == "admin" {
+		actorType = "admin"
+	}
+	s.audit(c, audit.Entry{
+		ActorType: actorType, ActorID: strconv.FormatInt(user.ID, 10), ActorUsername: user.Name, ActorRole: user.Role,
+		AuthMethod: "device", Action: "auth.device.login", EntityType: "device",
+		Summary:  user.Name + " signed in via device pairing (" + row.deviceName + ")",
+		Metadata: audit.Meta("device_name", row.deviceName, "username", user.Username, "role", user.Role),
+		Outcome:  audit.OutcomeSuccess,
 	})
 }
 
@@ -879,11 +922,22 @@ func (s *Service) HandleDeviceApprove(c *gin.Context) {
 	user, cookie, ok := s.signedInDeviceApprover(c)
 	if !ok {
 		c.String(http.StatusUnauthorized, "Sign in required")
+		s.audit(c, audit.Entry{
+			ActorType: "anonymous", AuthMethod: "none", Action: "auth.device.approve.failure",
+			EntityType: "device", Summary: "unauthenticated device approval attempt",
+			Metadata: audit.Meta("reason", "not_signed_in"), Outcome: audit.OutcomeDenied,
+		})
 		return
 	}
 	rawCode, csrfOK := s.parseAndValidateDeviceForm(c, cookie)
 	if !csrfOK {
 		c.String(http.StatusForbidden, "Invalid CSRF token")
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.approve.failure", EntityType: "device",
+			Summary:  user.Name + " failed device approval (invalid CSRF token)",
+			Metadata: audit.Meta("reason", "invalid_csrf"), Outcome: audit.OutcomeDenied,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	now := time.Now().Unix()
@@ -892,12 +946,25 @@ func (s *Service) HandleDeviceApprove(c *gin.Context) {
 		c.Header("Retry-After", "900")
 		data := devicePageData{State: "invalid", CSRF: s.deviceCSRFToken(cookie), User: user.Name, Message: "Too many failed approval attempts. Try again later."}
 		s.renderDevicePage(c, http.StatusTooManyRequests, data)
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.approve.failure", EntityType: "device",
+			Summary:  user.Name + " device approval rate limited",
+			Metadata: audit.Meta("reason", "rate_limited"), Outcome: audit.OutcomeDenied,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	fail := func(state string, status int, message string) {
 		s.recordDeviceApproveFailure(rateKey, now)
 		data := devicePageData{State: state, Code: truncateRunes(rawCode, 9), CSRF: s.deviceCSRFToken(cookie), User: user.Name, Message: message}
 		s.renderDevicePage(c, status, data)
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.approve.failure", EntityType: "device",
+			Summary:  user.Name + " failed device approval (" + state + ")",
+			Metadata: audit.Meta("reason", state, "detail", message), Outcome: audit.OutcomeFailure,
+		}, user, "session")
+		entry.HTTPStatus = status
+		s.audit(c, entry)
 	}
 	code, valid := NormalizeDeviceUserCode(rawCode)
 	if !valid {
@@ -925,6 +992,12 @@ func (s *Service) HandleDeviceApprove(c *gin.Context) {
 	if affected == 1 {
 		s.clearDeviceApproveFailures(rateKey)
 		c.Redirect(http.StatusSeeOther, "/auth/device?code="+url.QueryEscape(code)+"&status=approved")
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.approve", EntityType: "device",
+			Summary:  user.Name + " approved a device sign-in request",
+			Metadata: audit.Meta("device_name", "unknown"), Outcome: audit.OutcomeSuccess,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	row, err := s.loadDeviceRowByHash("user_code_hash", codeHash)
@@ -940,6 +1013,12 @@ func (s *Service) HandleDeviceApprove(c *gin.Context) {
 	if row.userID.Valid && row.userID.Int64 == user.ID && row.approvedAt.Valid && !row.deniedAt.Valid {
 		s.clearDeviceApproveFailures(rateKey)
 		c.Redirect(http.StatusSeeOther, "/auth/device?code="+url.QueryEscape(code)+"&status=approved")
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.approve", EntityType: "device",
+			Summary:  user.Name + " re-confirmed an already approved device sign-in",
+			Metadata: audit.Meta("device_name", row.deviceName, "repeat", true), Outcome: audit.OutcomeSuccess,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	switch row.state(now) {
@@ -961,17 +1040,34 @@ func (s *Service) HandleDeviceDeny(c *gin.Context) {
 	user, cookie, ok := s.signedInDeviceApprover(c)
 	if !ok {
 		c.String(http.StatusUnauthorized, "Sign in required")
+		s.audit(c, audit.Entry{
+			ActorType: "anonymous", AuthMethod: "none", Action: "auth.device.deny.failure",
+			EntityType: "device", Summary: "unauthenticated device deny attempt",
+			Metadata: audit.Meta("reason", "not_signed_in"), Outcome: audit.OutcomeDenied,
+		})
 		return
 	}
 	rawCode, csrfOK := s.parseAndValidateDeviceForm(c, cookie)
 	if !csrfOK {
 		c.String(http.StatusForbidden, "Invalid CSRF token")
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.deny.failure", EntityType: "device",
+			Summary:  user.Name + " failed device deny (invalid CSRF token)",
+			Metadata: audit.Meta("reason", "invalid_csrf"), Outcome: audit.OutcomeDenied,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	code, valid := NormalizeDeviceUserCode(rawCode)
 	if !valid {
 		data := devicePageData{State: "invalid", Code: truncateRunes(rawCode, 9), CSRF: s.deviceCSRFToken(cookie), User: user.Name, Message: "That sign-in code is not valid."}
 		s.renderDevicePage(c, http.StatusBadRequest, data)
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.deny.failure", EntityType: "device",
+			Summary:  user.Name + " failed device deny (invalid code)",
+			Metadata: audit.Meta("reason", "invalid_code"), Outcome: audit.OutcomeFailure,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	if err := s.ensureDeviceAuthTable(); err != nil {
@@ -1000,11 +1096,29 @@ func (s *Service) HandleDeviceDeny(c *gin.Context) {
 		}
 		if row != nil && row.deniedAt.Valid && !row.approvedAt.Valid && !row.consumedAt.Valid {
 			c.Redirect(http.StatusSeeOther, "/auth/device?code="+url.QueryEscape(code)+"&status=denied")
+			entry := withCurrentUser(audit.Entry{
+				Action: "auth.device.deny", EntityType: "device",
+				Summary:  user.Name + " re-confirmed denial of a device sign-in request",
+				Metadata: audit.Meta("repeat", true), Outcome: audit.OutcomeSuccess,
+			}, user, "session")
+			s.audit(c, entry)
 			return
 		}
 		data := devicePageData{State: "invalid", Code: code, CSRF: s.deviceCSRFToken(cookie), User: user.Name, Message: "This sign-in request can no longer be denied."}
 		s.renderDevicePage(c, http.StatusBadRequest, data)
+		entry := withCurrentUser(audit.Entry{
+			Action: "auth.device.deny.failure", EntityType: "device",
+			Summary:  user.Name + " could not deny device sign-in request",
+			Metadata: audit.Meta("reason", "not_deniable"), Outcome: audit.OutcomeFailure,
+		}, user, "session")
+		s.audit(c, entry)
 		return
 	}
 	c.Redirect(http.StatusSeeOther, "/auth/device?code="+url.QueryEscape(code)+"&status=denied")
+	entry := withCurrentUser(audit.Entry{
+		Action: "auth.device.deny", EntityType: "device",
+		Summary:  user.Name + " denied a device sign-in request",
+		Metadata: audit.Meta("device_name", "unknown"), Outcome: audit.OutcomeSuccess,
+	}, user, "session")
+	s.audit(c, entry)
 }

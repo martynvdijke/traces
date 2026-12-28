@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/httpx"
 	"traces/internal/logging"
@@ -196,6 +197,20 @@ func (s *Service) HandleBackup(c *gin.Context) {
 		s.log.Log("info", "backup", "Backup created", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	audit.Log(c, s.db, audit.Entry{
+		Action: "backup.create", EntityType: "backup",
+		Summary: auditActorName(c) + " created a database backup",
+		Outcome: audit.OutcomeSuccess,
+	})
+}
+
+func auditActorName(c *gin.Context) string {
+	if v, ok := c.Get(audit.CtxKeyUserName); ok {
+		if name, ok := v.(string); ok && name != "" {
+			return name
+		}
+	}
+	return "unknown"
 }
 
 func (s *Service) HandleListBackups(c *gin.Context) {
@@ -302,6 +317,12 @@ func (s *Service) SaveBackupConfig(c *gin.Context) {
 		s.log.Log("info", "backup", "Backup settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	audit.Log(c, s.db, audit.Entry{
+		Action: "settings.backup.save", EntityType: "settings", EntityID: "backup",
+		Summary:  fmt.Sprintf("%s saved backup settings (retention %d days, auto-prune %t)", auditActorName(c), cfg.RetentionDays, cfg.AutoPrune),
+		Metadata: audit.Meta("retention_days", cfg.RetentionDays, "auto_prune", cfg.AutoPrune),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 // Page handlers

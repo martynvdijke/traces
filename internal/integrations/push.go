@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 	"traces/internal/push"
@@ -95,6 +97,7 @@ func (s *Service) SavePushConfig(c *gin.Context) {
 		s.log.Log("info", "push", "Push settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "push", cfg.Enabled, audit.Meta("project_id", cfg.ProjectID, "app_id", cfg.AppID, "sender_id", cfg.MessagingSenderID))
 }
 
 // GetPushClientConfig is the app-facing endpoint. It returns the FirebaseOptions
@@ -152,6 +155,12 @@ func (s *Service) RegisterPushDevice(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "device.push.register", EntityType: "push_device", EntityID: device.DeviceName,
+		Summary:  auditActorName(c) + " registered a push device",
+		Metadata: audit.Meta("platform", device.Platform, "device_name", device.DeviceName, "app_version", device.AppVersion),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 // UnregisterPushDevice removes a token (called on sign-out or when the user
@@ -174,6 +183,11 @@ func (s *Service) UnregisterPushDevice(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "device.push.unregister", EntityType: "push_device",
+		Summary: auditActorName(c) + " unregistered a push device",
+		Outcome: audit.OutcomeSuccess,
+	})
 }
 
 // TestPush delivers a test notification to every registered device.
@@ -220,6 +234,15 @@ func (s *Service) TestPush(c *gin.Context) {
 		"sent":         sent,
 		"failed":       failed,
 		"unregistered": len(removed),
+	})
+	outcome := audit.OutcomeSuccess
+	if sent == 0 && failed > 0 {
+		outcome = audit.OutcomeFailure
+	}
+	s.audit(c, audit.Entry{
+		Action: "integration.push.test", EntityType: "settings", EntityID: "push",
+		Summary:  fmt.Sprintf("%s sent a test push (%d sent, %d failed)", auditActorName(c), sent, failed),
+		Metadata: audit.Meta("sent", sent, "failed", failed, "unregistered", len(removed)), Outcome: outcome,
 	})
 }
 

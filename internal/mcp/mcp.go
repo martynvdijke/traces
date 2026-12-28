@@ -14,8 +14,10 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/integrations"
+	"traces/internal/models"
 )
 
 const (
@@ -198,7 +200,12 @@ func (s *Service) Handle(c *gin.Context) {
 	c.Header("MCP-Protocol-Version", negotiateProtocol(req))
 	c.Header("Cache-Control", "no-store")
 
-	result, rpcErr := s.dispatch(c.Request.Context(), sc, req)
+	result, rpcErr := s.dispatch(c, c.Request.Context(), sc, req)
+	if req.Method != "tools/call" {
+		// Read-only / protocol traffic is not a mutation; keep it out of the
+		// generic request audit fallback.
+		audit.MarkAudited(c)
+	}
 	if rpcErr != nil {
 		c.JSON(http.StatusOK, rpcResponse{JSONRPC: "2.0", ID: req.ID, Error: rpcErr})
 		return
@@ -227,7 +234,7 @@ func negotiateProtocol(req rpcRequest) string {
 	return mcpLegacyProtocol
 }
 
-func (s *Service) dispatch(ctx context.Context, sc scope, req rpcRequest) (any, *rpcError) {
+func (s *Service) dispatch(c *gin.Context, ctx context.Context, sc scope, req rpcRequest) (any, *rpcError) {
 	switch req.Method {
 	case "initialize":
 		version := mcpLegacyProtocol
@@ -267,6 +274,11 @@ func (s *Service) dispatch(ctx context.Context, sc scope, req rpcRequest) (any, 
 			return nil, &rpcError{Code: -32602, Message: fmt.Sprintf("unknown tool: %s", params.Name)}
 		}
 		result, err := s.callTool(ctx, sc, params.Name, params.Arguments)
+		if isWriteTool(params.Name) {
+			s.auditMCPTool(c, params.Name, params.Arguments, result, err)
+		} else {
+			audit.MarkAudited(c)
+		}
 		if err != nil {
 			return toolErrorResult(err.Error()), nil
 		}
@@ -380,4 +392,142 @@ func normalizeYear(raw string) (string, error) {
 		return "", fmt.Errorf("year must be a four-digit year between 1900 and 2100")
 	}
 	return raw, nil
+}
+
+// writeToolNames lists the MCP tools that mutate data.
+var writeToolNames = map[string]bool{
+	"create_event": true, "update_event": true, "delete_event": true,
+	"restore_events": true, "toggle_favorite": true, "batch_update_events": true,
+	"save_person": true, "delete_person": true,
+	"save_collection": true, "delete_collection": true,
+	"add_event_to_collection": true, "remove_event_from_collection": true,
+	"save_template": true, "delete_template": true, "apply_template": true,
+	"unseal_capsule": true, "create_share_link": true,
+}
+
+func isWriteTool(name string) bool { return writeToolNames[name] }
+
+// auditMCPTool records an explicit audit entry for an MCP write tool call,
+// with safe allow-listed metadata extracted from the arguments and outcome.
+func (s *Service) auditMCPTool(c *gin.Context, name string, raw json.RawMessage, result any, callErr error) {
+	var args map[string]any
+	_ = json.Unmarshal(raw, &args)
+	entityType := "mcp"
+	switch {
+	case strings.Contains(name, "event") && name != "create_share_link" && name != "apply_template":
+		entityType = "event"
+	case strings.Contains(name, "person"):
+		entityType = "person"
+	case strings.Contains(name, "collection"):
+		entityType = "collection"
+	case strings.Contains(name, "template"):
+		entityType = "template"
+	case strings.Contains(name, "capsule"):
+		entityType = "event"
+	case strings.Contains(name, "share_link"):
+		entityType = "share_link"
+	}
+	meta := audit.Meta("tool", name)
+	entityID := ""
+	if args != nil {
+		for _, key := range []string{"id", "event_id", "collection_id", "template_id"} {
+			if v, ok := args[key]; ok {
+				if n, ok := v.(float64); ok && n > 0 && entityID == "" {
+					entityID = strconv.Itoa(int(n))
+					meta[key] = int(n)
+				}
+			}
+		}
+		if ids, ok := args["ids"].([]any); ok && len(ids) > 0 {
+			safeIDs := make([]int, 0, len(ids))
+			for _, id := range ids {
+				if n, ok := id.(float64); ok && n > 0 {
+					safeIDs = append(safeIDs, int(n))
+				}
+			}
+			if len(safeIDs) > 0 {
+				meta["ids"] = safeIDs
+				if entityID == "" {
+					entityID = strconv.Itoa(safeIDs[0])
+				}
+			}
+		}
+		for _, key := range []string{"title", "name", "date", "action", "year", "days"} {
+			if v, ok := args[key]; ok {
+				switch tv := v.(type) {
+				case string:
+					meta[key] = tv
+				case float64:
+					meta[key] = int(tv)
+				}
+			}
+		}
+	}
+
+	if entityID == "" && result != nil {
+		if id := extractMCPResultID(result); id != "" {
+			entityID = id
+			meta["result_id"] = id
+		}
+	}
+
+	actor := "unknown"
+	if cu := auth.GetCurrentUser(c); cu.Name != "" {
+		actor = cu.Name
+	}
+	outcome := audit.OutcomeSuccess
+	summary := fmt.Sprintf("%s ran MCP tool %s", actor, name)
+	if callErr != nil {
+		outcome = audit.OutcomeFailure
+		meta["reason"] = callErr.Error()
+		summary = fmt.Sprintf("%s MCP tool %s failed: %s", actor, name, callErr.Error())
+	} else if entityID != "" {
+		summary = fmt.Sprintf("%s ran MCP tool %s on %s #%s", actor, name, entityType, entityID)
+	}
+
+	audit.Log(c, s.db, audit.Entry{
+		Action:     "mcp." + name,
+		EntityType: entityType,
+		EntityID:   entityID,
+		Summary:    summary,
+		Metadata:   meta,
+		Outcome:    outcome,
+		HTTPStatus: http.StatusOK,
+	})
+}
+
+// extractMCPResultID looks for the affected record id in a tool result map.
+func extractMCPResultID(v any) string {
+	switch m := v.(type) {
+	case map[string]any:
+		for _, key := range []string{"id", "event_id", "collection_id", "template_id"} {
+			if raw, ok := m[key]; ok {
+				if n, ok := raw.(int); ok && n > 0 {
+					return strconv.Itoa(n)
+				}
+				if n, ok := raw.(int64); ok && n > 0 {
+					return strconv.FormatInt(n, 10)
+				}
+				if n, ok := raw.(float64); ok && n > 0 {
+					return strconv.Itoa(int(n))
+				}
+			}
+		}
+		for _, key := range []string{"event", "person", "collection", "template"} {
+			if nested, ok := m[key]; ok {
+				if id := extractMCPResultID(nested); id != "" {
+					return id
+				}
+			}
+		}
+	case models.TimelineEvent:
+		if m.ID > 0 {
+			return strconv.Itoa(m.ID)
+		}
+	case *models.TimelineEvent:
+		if m != nil && m.ID > 0 {
+			return strconv.Itoa(m.ID)
+		}
+	}
+	return ""
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/rwcarlsen/goexif/exif"
 	"go.opentelemetry.io/otel/attribute"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/httpx"
 	"traces/internal/media"
@@ -188,10 +189,12 @@ func (s *Service) SaveEvent(c *gin.Context) {
 	var e models.TimelineEvent
 	if err := c.ShouldBindJSON(&e); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "event.save.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid event payload", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if e.Title == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Title is required"})
+		s.audit(c, audit.Entry{Action: "event.save.failure", EntityType: "event", Summary: actorName(c) + " tried to save an event without a title", Metadata: audit.Meta("reason", "title_required"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if e.Date == "" {
@@ -220,10 +223,12 @@ func (s *Service) SaveEvent(c *gin.Context) {
 	revealAt, err := models.ParseRevealAt(e.RevealAt)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "reveal_at must be an RFC3339 timestamp"})
+		s.audit(c, audit.Entry{Action: "event.save.failure", EntityType: "event", EntityID: strconv.Itoa(e.ID), Summary: actorName(c) + " supplied an invalid reveal_at for event '" + e.Title + "'", Metadata: audit.Meta("reason", "invalid_reveal_at"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if revealAt != "" && !models.IsSealed(revealAt, now) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "reveal_at must be in the future"})
+		s.audit(c, audit.Entry{Action: "event.save.failure", EntityType: "event", EntityID: strconv.Itoa(e.ID), Summary: actorName(c) + " supplied a past reveal_at for event '" + e.Title + "'", Metadata: audit.Meta("reason", "reveal_at_not_future"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	e.RevealAt = revealAt
@@ -238,10 +243,12 @@ func (s *Service) SaveEvent(c *gin.Context) {
 		var oldRevealAt, oldRevealedAt string
 		if err := s.DB.QueryRow("SELECT COALESCE(user_id, 0), COALESCE(reveal_at, ''), COALESCE(revealed_at, '') FROM timeline_events WHERE id = ?", e.ID).Scan(&ownerID, &oldRevealAt, &oldRevealedAt); err != nil {
 			c.JSON(http.StatusForbidden, gin.H{"error": "You may only edit your own events"})
+			s.audit(c, audit.Entry{Action: "event.update", EntityType: "event", EntityID: strconv.Itoa(e.ID), Summary: actorName(c) + " tried to edit missing event #" + strconv.Itoa(e.ID), Metadata: audit.Meta("reason", "not_found"), Outcome: audit.OutcomeDenied})
 			return
 		}
 		if !cu.IsAdmin && int64(ownerID) != cu.ID {
 			c.JSON(http.StatusForbidden, gin.H{"error": "You may only edit your own events"})
+			s.audit(c, audit.Entry{Action: "event.update", EntityType: "event", EntityID: strconv.Itoa(e.ID), Summary: actorName(c) + " tried to edit another account's event #" + strconv.Itoa(e.ID), Metadata: audit.Meta("reason", "not_owner"), Outcome: audit.OutcomeDenied})
 			return
 		}
 		switch {
@@ -302,6 +309,28 @@ func (s *Service) SaveEvent(c *gin.Context) {
 	evs := []models.TimelineEvent{e}
 	AttachPeople(s.DB, evs)
 	c.JSON(http.StatusOK, evs[0])
+	auditAction := "event.update"
+	if action == "created" {
+		auditAction = "event.create"
+	}
+	s.audit(c, audit.Entry{
+		Action:     auditAction,
+		EntityType: "event",
+		EntityID:   strconv.Itoa(e.ID),
+		Summary:    fmt.Sprintf("%s %s event #%d (%s)", actorName(c), action, e.ID, e.Title),
+		Metadata: audit.Meta(
+			"title", e.Title,
+			"date", e.Date,
+			"location", e.Location,
+			"media_type", e.MediaType,
+			"is_public", e.IsPublic,
+			"is_favorite", e.IsFavorite,
+			"tags", e.Tags,
+			"person_ids", personIDs,
+			"sealed", revealAt != "",
+		),
+		Outcome: audit.OutcomeSuccess,
+	})
 }
 
 // replaceEventPeople atomically replaces the person associations for an event.
@@ -342,6 +371,7 @@ func (s *Service) DeleteEvent(c *gin.Context) {
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid event ID"})
+		s.audit(c, audit.Entry{Action: "event.delete.failure", EntityType: "event", Summary: actorName(c) + " supplied an invalid event id for delete", Metadata: audit.Meta("reason", "invalid_id"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	span.SetAttributes(attribute.Int("event.id", id))
@@ -350,21 +380,29 @@ func (s *Service) DeleteEvent(c *gin.Context) {
 	var ownerID int
 	if err := s.DB.QueryRow("SELECT title, COALESCE(user_id, 0) FROM timeline_events WHERE id=?", id).Scan(&title, &ownerID); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		s.audit(c, audit.Entry{Action: "event.delete.failure", EntityType: "event", EntityID: strconv.Itoa(id), Summary: actorName(c) + " tried to delete missing event #" + strconv.Itoa(id), Metadata: audit.Meta("reason", "not_found"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if !cu.IsAdmin && int64(ownerID) != cu.ID {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You may only delete your own events"})
+		s.audit(c, audit.Entry{Action: "event.delete", EntityType: "event", EntityID: strconv.Itoa(id), Summary: actorName(c) + " tried to delete another account's event #" + strconv.Itoa(id), Metadata: audit.Meta("reason", "not_owner", "title", title), Outcome: audit.OutcomeDenied})
 		return
 	}
 	_, err = s.DB.Exec("UPDATE timeline_events SET deleted_at=datetime('now') WHERE id=?", id)
 	if err != nil {
 		httpx.ServerError(c, err)
+		s.audit(c, audit.Entry{Action: "event.delete.failure", EntityType: "event", EntityID: strconv.Itoa(id), Summary: actorName(c) + " failed to delete event #" + strconv.Itoa(id), Metadata: audit.Meta("reason", "store_failed"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if s.Integrations != nil {
 		s.Integrations.SendGotifyNotification(fmt.Sprintf("Event deleted: %s", title), "")
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "event.delete", EntityType: "event", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted event #%d (%s)", actorName(c), id, title),
+		Metadata: audit.Meta("title", title), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) GetTrashEvents(c *gin.Context) {
@@ -472,10 +510,12 @@ func (s *Service) RestoreEvents(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		s.audit(c, audit.Entry{Action: "event.restore.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid restore request", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if len(input.IDs) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "No event IDs provided"})
+		s.audit(c, audit.Entry{Action: "event.restore.failure", EntityType: "event", Summary: actorName(c) + " sent an empty restore request", Metadata: audit.Meta("reason", "no_ids"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	placeholders := make([]string, len(input.IDs))
@@ -487,14 +527,21 @@ func (s *Service) RestoreEvents(c *gin.Context) {
 	inClause := strings.Join(placeholders, ",")
 	if !s.ownsAllEvents(c, input.IDs) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You may only restore your own events"})
+		s.audit(c, audit.Entry{Action: "event.restore", EntityType: "event", Summary: actorName(c) + " tried to restore events they do not own", Metadata: audit.Meta("ids", input.IDs, "reason", "not_owner"), Outcome: audit.OutcomeDenied})
 		return
 	}
 	_, err := s.DB.Exec("UPDATE timeline_events SET deleted_at='' WHERE id IN ("+inClause+")", args...)
 	if err != nil {
 		httpx.ServerError(c, err)
+		s.audit(c, audit.Entry{Action: "event.restore.failure", EntityType: "event", Summary: actorName(c) + " failed to restore events", Metadata: audit.Meta("ids", input.IDs, "reason", "store_failed"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "restored": len(input.IDs)})
+	s.audit(c, audit.Entry{
+		Action: "event.restore", EntityType: "event",
+		Summary:  fmt.Sprintf("%s restored %d event(s) from trash", actorName(c), len(input.IDs)),
+		Metadata: audit.Meta("ids", input.IDs, "restored", len(input.IDs)), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) EmptyTrash(c *gin.Context) {
@@ -520,6 +567,11 @@ func (s *Service) EmptyTrash(c *gin.Context) {
 	}
 	count, _ := res.RowsAffected()
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "permanently_deleted": count})
+	s.audit(c, audit.Entry{
+		Action: "event.empty_trash", EntityType: "event",
+		Summary:  fmt.Sprintf("%s emptied trash (%d event(s) permanently deleted)", actorName(c), count),
+		Metadata: audit.Meta("permanently_deleted", count), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) HandleUpload(c *gin.Context) {
@@ -554,6 +606,7 @@ func (s *Service) HandleUpload(c *gin.Context) {
 	validExt := slices.Contains(allowedExts[mediaType], ext)
 	if !validExt {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid file type"})
+		s.audit(c, audit.Entry{Action: "media.upload.failure", EntityType: "media", Summary: actorName(c) + " tried to upload an unsupported " + mediaType + " file", Metadata: audit.Meta("media_type", mediaType, "reason", "invalid_type"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	src, err := file.Open()
@@ -654,6 +707,12 @@ func (s *Service) HandleUpload(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, resp)
+	s.audit(c, audit.Entry{
+		Action: "media.upload", EntityType: "media", EntityID: subDir + "/" + filename,
+		Summary:  fmt.Sprintf("%s uploaded %s media %s", actorName(c), mediaType, url),
+		Metadata: audit.Meta("media_type", mediaType, "url", url, "extension", ext, "bytes", len(data), "original_filename", file.Filename),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func extractEXIFGPS(data []byte) (*float64, *float64) {
@@ -675,6 +734,7 @@ func (s *Service) CloneEvent(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "event.clone.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid clone request", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	var e models.TimelineEvent
@@ -683,6 +743,7 @@ func (s *Service) CloneEvent(c *gin.Context) {
 		Scan(&e.Title, &e.Description, &e.Date, &e.Location, &e.MediaType, &mediaURL, &thumbnail, &tags, &e.SortOrder, &recurring, &weatherData, &e.StartTime, &e.EndTime, &e.UserID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		s.audit(c, audit.Entry{Action: "event.clone.failure", EntityType: "event", EntityID: strconv.Itoa(input.ID), Summary: actorName(c) + " tried to clone missing event #" + strconv.Itoa(input.ID), Metadata: audit.Meta("reason", "not_found"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	e.MediaURL = mediaURL.String
@@ -692,16 +753,23 @@ func (s *Service) CloneEvent(c *gin.Context) {
 	e.WeatherData = weatherData.String
 	e.Date = input.Date
 	e.ID = 0
-	_, err = s.DB.Exec(`INSERT INTO timeline_events (title, description, event_date, location, media_type, media_url, thumbnail, tags, sort_order, recurring, weather_data, event_start_time, event_end_time, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := s.DB.Exec(`INSERT INTO timeline_events (title, description, event_date, location, media_type, media_url, thumbnail, tags, sort_order, recurring, weather_data, event_start_time, event_end_time, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.Title, e.Description, e.Date, e.Location, e.MediaType, e.MediaURL, e.Thumbnail, e.Tags, e.SortOrder, e.Recurring, e.WeatherData, e.StartTime, e.EndTime, e.UserID)
 	if err != nil {
 		httpx.ServerError(c, err)
 		return
 	}
+	newID, _ := res.LastInsertId()
 	if s.Integrations != nil {
 		s.Integrations.SendGotifyNotification(fmt.Sprintf("Event cloned: %s", e.Title), "")
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "event.clone", EntityType: "event", EntityID: strconv.FormatInt(newID, 10),
+		Summary:  fmt.Sprintf("%s cloned event #%d to new event #%d (%s)", actorName(c), input.ID, newID, e.Title),
+		Metadata: audit.Meta("source_id", input.ID, "new_id", newID, "title", e.Title, "date", e.Date),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) ImportEvents(c *gin.Context) {
@@ -778,6 +846,12 @@ func (s *Service) ImportEvents(c *gin.Context) {
 		s.Integrations.SendGotifyNotification(fmt.Sprintf("Imported %d events", count), "")
 	}
 	c.JSON(http.StatusOK, gin.H{"imported": count})
+	s.audit(c, audit.Entry{
+		Action: "event.import", EntityType: "event",
+		Summary:  fmt.Sprintf("%s imported %d event(s) from %s", actorName(c), count, format),
+		Metadata: audit.Meta("format", format, "imported", count, "submitted", len(evs)),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) ExportEvents(c *gin.Context) {
@@ -914,6 +988,7 @@ func (s *Service) ToggleFavorite(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "event.favorite.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid favorite request", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	var current bool
@@ -924,6 +999,11 @@ func (s *Service) ToggleFavorite(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "is_favorite": !current})
+	s.audit(c, audit.Entry{
+		Action: "event.favorite", EntityType: "event", EntityID: strconv.Itoa(input.ID),
+		Summary:  fmt.Sprintf("%s set favorite=%t on event #%d", actorName(c), !current, input.ID),
+		Metadata: audit.Meta("is_favorite", !current), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) BatchEvents(c *gin.Context) {
@@ -937,14 +1017,17 @@ func (s *Service) BatchEvents(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "event.batch.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid batch request", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if len(input.IDs) == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "No event IDs provided"})
+		s.audit(c, audit.Entry{Action: "event.batch.failure", EntityType: "event", Summary: actorName(c) + " sent an empty batch request", Metadata: audit.Meta("reason", "no_ids"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	if !s.ownsAllEvents(c, input.IDs) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You may only modify your own events"})
+		s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: actorName(c) + " tried to batch-modify events they do not own", Metadata: audit.Meta("action", input.Action, "ids", input.IDs, "reason", "not_owner"), Outcome: audit.OutcomeDenied})
 		return
 	}
 	placeholders := make([]string, len(input.IDs))
@@ -962,9 +1045,11 @@ func (s *Service) BatchEvents(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "deleted": len(input.IDs)})
+		s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: fmt.Sprintf("%s soft-deleted %d event(s) in a batch", actorName(c), len(input.IDs)), Metadata: audit.Meta("action", "delete", "ids", input.IDs, "count", len(input.IDs)), Outcome: audit.OutcomeSuccess})
 	case "permanent_delete":
 		if !auth.IsAdmin(c) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "Administrator access required"})
+			s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: actorName(c) + " tried to permanently delete events without admin rights", Metadata: audit.Meta("action", "permanent_delete", "ids", input.IDs, "reason", "not_admin"), Outcome: audit.OutcomeDenied})
 			return
 		}
 		tx, err := s.DB.Begin()
@@ -986,6 +1071,7 @@ func (s *Service) BatchEvents(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "deleted": len(input.IDs)})
+		s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: fmt.Sprintf("%s permanently deleted %d event(s)", actorName(c), len(input.IDs)), Metadata: audit.Meta("action", "permanent_delete", "ids", input.IDs, "count", len(input.IDs)), Outcome: audit.OutcomeSuccess})
 	case "add_tags":
 		for _, id := range input.IDs {
 			var existing string
@@ -1001,6 +1087,7 @@ func (s *Service) BatchEvents(c *gin.Context) {
 			s.DB.Exec("UPDATE timeline_events SET tags=? WHERE id=?", newTags, id)
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "updated": len(input.IDs)})
+		s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: fmt.Sprintf("%s added tags %q to %d event(s)", actorName(c), input.Tags, len(input.IDs)), Metadata: audit.Meta("action", "add_tags", "ids", input.IDs, "tags", input.Tags), Outcome: audit.OutcomeSuccess})
 	case "set_person":
 		personIDs := make([]int, 0, len(input.PersonIDs)+1)
 		seen := map[int]bool{}
@@ -1017,6 +1104,7 @@ func (s *Service) BatchEvents(c *gin.Context) {
 		}
 		if len(personIDs) == 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "person_id or person_ids required"})
+			s.audit(c, audit.Entry{Action: "event.batch.failure", EntityType: "event", Summary: actorName(c) + " set_person batch without a person id", Metadata: audit.Meta("reason", "person_id_required"), Outcome: audit.OutcomeFailure})
 			return
 		}
 		var primary any
@@ -1044,9 +1132,11 @@ func (s *Service) BatchEvents(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "updated": len(input.IDs)})
+		s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: fmt.Sprintf("%s set %d event(s) to person(s) %v", actorName(c), len(input.IDs), personIDs), Metadata: audit.Meta("action", "set_person", "ids", input.IDs, "person_ids", personIDs), Outcome: audit.OutcomeSuccess})
 	case "set_user":
 		if input.UserID == nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "user_id required"})
+			s.audit(c, audit.Entry{Action: "event.batch.failure", EntityType: "event", Summary: actorName(c) + " set_user batch without a user id", Metadata: audit.Meta("reason", "user_id_required"), Outcome: audit.OutcomeFailure})
 			return
 		}
 		_, err := s.DB.Exec("UPDATE timeline_events SET user_id=? WHERE id IN ("+inClause+")", append([]any{*input.UserID}, args...)...)
@@ -1055,8 +1145,10 @@ func (s *Service) BatchEvents(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "updated": len(input.IDs)})
+		s.audit(c, audit.Entry{Action: "event.batch", EntityType: "event", Summary: fmt.Sprintf("%s reassigned %d event(s) to user #%d", actorName(c), len(input.IDs), *input.UserID), Metadata: audit.Meta("action", "set_user", "ids", input.IDs, "user_id", *input.UserID), Outcome: audit.OutcomeSuccess})
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Unknown action"})
+		s.audit(c, audit.Entry{Action: "event.batch.failure", EntityType: "event", Summary: actorName(c) + " sent an unknown batch action", Metadata: audit.Meta("action", input.Action, "reason", "unknown_action"), Outcome: audit.OutcomeFailure})
 	}
 }
 
@@ -1068,6 +1160,7 @@ func (s *Service) GenerateRecurringEvents(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "event.recurring.generate.failure", EntityType: "event", Summary: actorName(c) + " sent an invalid recurring generate request", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	var e models.TimelineEvent
@@ -1076,6 +1169,7 @@ func (s *Service) GenerateRecurringEvents(c *gin.Context) {
 		Scan(&e.ID, &e.Title, &e.Description, &e.Date, &e.Location, &e.MediaType, &mediaURL, &thumbnail, &tags, &e.SortOrder, &recurring, &weatherData, &e.StartTime, &e.EndTime, &e.UserID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Event not found"})
+		s.audit(c, audit.Entry{Action: "event.recurring.generate.failure", EntityType: "event", EntityID: strconv.Itoa(input.EventID), Summary: actorName(c) + " tried to generate recurring events from missing event #" + strconv.Itoa(input.EventID), Metadata: audit.Meta("reason", "not_found"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	e.MediaURL = mediaURL.String
@@ -1142,4 +1236,10 @@ func (s *Service) GenerateRecurringEvents(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"generated": generated})
+	s.audit(c, audit.Entry{
+		Action: "event.recurring.generate", EntityType: "event", EntityID: strconv.Itoa(e.ID),
+		Summary:  fmt.Sprintf("%s generated %d recurring occurrence(s) from event #%d (%s)", actorName(c), generated, e.ID, e.Title),
+		Metadata: audit.Meta("source_event_id", e.ID, "title", e.Title, "recurring", e.Recurring, "start_date", input.StartDate, "end_date", input.EndDate, "generated", generated),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }

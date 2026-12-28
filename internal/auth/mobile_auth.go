@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 )
 
@@ -110,11 +112,19 @@ func (s *Service) consumeMobileAuthCode(code string) (int64, error) {
 // session. It is unauthenticated: possession of the code is proof of login.
 func (s *Service) HandleMobileAuthExchange(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
+	exchangeFail := func(reason string, status int, outcome string) {
+		s.audit(c, audit.Entry{
+			ActorType: "device", AuthMethod: "oidc", Action: "auth.mobile.exchange.failure",
+			EntityType: "user", Summary: "mobile sign-in exchange failed (" + reason + ")",
+			Metadata: audit.Meta("reason", reason), Outcome: outcome,
+		})
+	}
 	var input struct {
 		Code string `json:"code"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil || strings.TrimSpace(input.Code) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Code required"})
+		exchangeFail("missing_code", http.StatusBadRequest, audit.OutcomeFailure)
 		return
 	}
 	userID, err := s.consumeMobileAuthCode(input.Code)
@@ -122,24 +132,46 @@ func (s *Service) HandleMobileAuthExchange(c *gin.Context) {
 		switch {
 		case errors.Is(err, errMobileUserInactive):
 			c.JSON(http.StatusForbidden, gin.H{"error": "Account is not active"})
+			exchangeFail("account_inactive", http.StatusForbidden, audit.OutcomeDenied)
 		case errors.Is(err, errMobileCodeInvalid):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid or expired code"})
+			exchangeFail("invalid_or_expired_code", http.StatusBadRequest, audit.OutcomeFailure)
 		default:
 			httpx.ServerError(c, err)
+			exchangeFail("server_error", http.StatusInternalServerError, audit.OutcomeFailure)
 		}
 		return
 	}
 	if s.sessions == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create session"})
+		exchangeFail("session_unavailable", http.StatusInternalServerError, audit.OutcomeFailure)
 		return
 	}
 	sessionID, err := GenerateSessionID()
 	if err != nil {
 		httpx.ServerError(c, err)
+		exchangeFail("session_failed", http.StatusInternalServerError, audit.OutcomeFailure)
 		return
 	}
 	s.sessions.Set(sessionID, SessionInfo{UserID: userID, ExpiresAt: s.sessionExpiry()})
 	s.sessions.SetCSRF(sessionID, oidcCSRFToken(sessionID))
 	s.setSessionCookie(c, sessionID, s.sessionMaxAge())
 	c.JSON(http.StatusOK, gin.H{"session": sessionID})
+
+	var name, username string
+	var isAdmin int
+	_ = s.db.QueryRow("SELECT COALESCE(NULLIF(display_name,''), username, ''), COALESCE(username, ''), COALESCE(is_admin, 0) FROM users WHERE id = ?", userID).Scan(&name, &username, &isAdmin)
+	role := "user"
+	actorType := "user"
+	if isAdmin == 1 {
+		role = "admin"
+		actorType = "admin"
+	}
+	s.audit(c, audit.Entry{
+		ActorType: actorType, ActorID: strconv.FormatInt(userID, 10), ActorUsername: name, ActorRole: role,
+		AuthMethod: "oidc", Action: "auth.mobile.exchange", EntityType: "user", EntityID: strconv.FormatInt(userID, 10),
+		Summary:  name + " signed in via mobile OIDC handoff",
+		Metadata: audit.Meta("username", username, "role", role, "flow", "mobile_exchange"),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }

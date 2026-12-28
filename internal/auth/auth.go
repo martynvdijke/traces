@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/integrations"
 	"traces/internal/logging"
@@ -268,6 +270,7 @@ func (s *Service) AuthMiddlewareGin() gin.HandlerFunc {
 		c.Set(CtxKeyUserName, cu.Name)
 		c.Set(CtxKeyUserColor, cu.Color)
 		c.Set(CtxKeyUserIsAdmin, cu.IsAdmin)
+		c.Set(audit.CtxKeyAuthMethod, "session")
 		c.Set("session_id", cookie)
 		c.Next()
 	}
@@ -320,6 +323,44 @@ func (s *Service) GetCSRFToken(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"token": token})
 }
 
+// auditEntry returns a request-enriched audit entry helper for auth flows.
+func (s *Service) audit(c *gin.Context, e audit.Entry) {
+	audit.Log(c, s.db, e)
+}
+
+// withCurrentUser fills actor snapshot fields from a resolved identity.
+func withCurrentUser(e audit.Entry, cu CurrentUser, authMethod string) audit.Entry {
+	e.ActorID = strconv.FormatInt(cu.ID, 10)
+	e.ActorUsername = cu.Name
+	e.ActorType = "user"
+	if cu.ID == 0 {
+		e.ActorType = "admin"
+	}
+	if cu.IsAdmin {
+		e.ActorRole = "admin"
+	} else {
+		e.ActorRole = "user"
+	}
+	e.AuthMethod = authMethod
+	return e
+}
+
+func loginFailureEntry(username, reason string) audit.Entry {
+	if username == "" {
+		username = "(blank)"
+	}
+	return audit.Entry{
+		ActorType:     "anonymous",
+		ActorUsername: username,
+		AuthMethod:    "password",
+		Action:        "auth.login.failure",
+		EntityType:    "user",
+		Summary:       "failed login for " + username + " (" + reason + ")",
+		Metadata:      audit.Meta("username", username, "reason", reason),
+		Outcome:       audit.OutcomeFailure,
+	}
+}
+
 func (s *Service) HandleLogin(c *gin.Context) {
 	var input struct {
 		Username string `json:"username"`
@@ -328,6 +369,11 @@ func (s *Service) HandleLogin(c *gin.Context) {
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{
+			ActorType: "anonymous", AuthMethod: "password", Action: "auth.login.failure",
+			Summary: "malformed login request", Metadata: audit.Meta("reason", "invalid_request"),
+			Outcome: audit.OutcomeFailure,
+		})
 		return
 	}
 
@@ -337,6 +383,9 @@ func (s *Service) HandleLogin(c *gin.Context) {
 	if s.loginKeyBlocked(ipKey, now) || s.loginKeyBlocked(userKey, now) {
 		c.Header("Retry-After", strconv.Itoa(int(loginWindow.Seconds())))
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "Too many login attempts. Try again later."})
+		entry := loginFailureEntry(input.Username, "rate_limited")
+		entry.Outcome = audit.OutcomeDenied
+		s.audit(c, entry)
 		return
 	}
 	fail := func() {
@@ -349,28 +398,48 @@ func (s *Service) HandleLogin(c *gin.Context) {
 
 	if input.Setup && count > 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "Setup already completed"})
+		s.audit(c, audit.Entry{
+			ActorType: "anonymous", ActorUsername: input.Username, AuthMethod: "password",
+			Action: "auth.setup.failure", EntityType: "user",
+			Summary:  "setup attempt after initial admin already exists",
+			Metadata: audit.Meta("username", input.Username, "reason", "setup_already_completed"),
+			Outcome:  audit.OutcomeDenied,
+		})
 		return
 	}
 
 	if count == 0 {
+		setupFail := func(reason string) {
+			s.audit(c, audit.Entry{
+				ActorType: "anonymous", ActorUsername: input.Username, AuthMethod: "password",
+				Action: "auth.setup.failure", EntityType: "user",
+				Summary:  "admin setup failed for " + input.Username + " (" + reason + ")",
+				Metadata: audit.Meta("username", input.Username, "reason", reason),
+				Outcome:  audit.OutcomeFailure,
+			})
+		}
 		if len(input.Password) < 8 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Password must be at least 8 characters"})
+			setupFail("weak_password")
 			return
 		}
 		hashed, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+			setupFail("hash_failed")
 			return
 		}
 		_, dbErr := s.db.Exec("INSERT INTO admin_users (username, password) VALUES (?, ?)", input.Username, string(hashed))
 		if dbErr != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to create user"})
+			setupFail("store_failed")
 			return
 		}
 		s.db.Exec("INSERT OR IGNORE INTO users (id, username, display_name, email, color) VALUES (1, ?, ?, '', ?)", input.Username, input.Username, models.DefaultColor)
 		sessionID, err := GenerateSessionID()
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to generate session"})
+			setupFail("session_failed")
 			return
 		}
 		s.sessions.Set(sessionID, SessionInfo{UserID: 0, ExpiresAt: s.sessionExpiry()})
@@ -378,6 +447,13 @@ func (s *Service) HandleLogin(c *gin.Context) {
 		s.setSessionCookie(c, sessionID, s.sessionMaxAge())
 		s.clearLoginFailures(ipKey, userKey)
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+		s.audit(c, audit.Entry{
+			ActorType: "admin", ActorID: "0", ActorUsername: input.Username, ActorRole: "admin",
+			AuthMethod: "password", Action: "auth.setup.success", EntityType: "user", EntityID: "0",
+			Summary:  "initial administrator " + input.Username + " created",
+			Metadata: audit.Meta("username", input.Username, "role", "admin"),
+			Outcome:  audit.OutcomeSuccess,
+		})
 		return
 	}
 
@@ -388,10 +464,18 @@ func (s *Service) HandleLogin(c *gin.Context) {
 		if bcryptErr := bcrypt.CompareHashAndPassword([]byte(adminHash), []byte(input.Password)); bcryptErr != nil {
 			fail()
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+			s.audit(c, loginFailureEntry(input.Username, "invalid_credentials"))
 			return
 		}
 		s.clearLoginFailures(ipKey, userKey)
 		s.createSession(c, 0)
+		s.audit(c, audit.Entry{
+			ActorType: "admin", ActorID: "0", ActorUsername: input.Username, ActorRole: "admin",
+			AuthMethod: "password", Action: "auth.login.success", EntityType: "user", EntityID: "0",
+			Summary:  "administrator " + input.Username + " signed in",
+			Metadata: audit.Meta("username", input.Username, "role", "admin"),
+			Outcome:  audit.OutcomeSuccess,
+		})
 		return
 	}
 
@@ -401,15 +485,34 @@ func (s *Service) HandleLogin(c *gin.Context) {
 	if famErr != nil || familyHash == "" {
 		fail()
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		s.audit(c, loginFailureEntry(input.Username, "invalid_credentials"))
 		return
 	}
 	if bcryptErr := bcrypt.CompareHashAndPassword([]byte(familyHash), []byte(input.Password)); bcryptErr != nil {
 		fail()
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid credentials"})
+		s.audit(c, loginFailureEntry(input.Username, "invalid_credentials"))
 		return
 	}
 	s.clearLoginFailures(ipKey, userKey)
 	s.createSession(c, familyID)
+	var familyName string
+	_ = s.db.QueryRow("SELECT COALESCE(NULLIF(display_name,''), username) FROM users WHERE id = ?", familyID).Scan(&familyName)
+	if familyName == "" {
+		familyName = input.Username
+	}
+	isAdmin := IsAdminDB(s.db, familyID)
+	role := "user"
+	if isAdmin {
+		role = "admin"
+	}
+	s.audit(c, audit.Entry{
+		ActorType: "user", ActorID: strconv.FormatInt(familyID, 10), ActorUsername: familyName, ActorRole: role,
+		AuthMethod: "password", Action: "auth.login.success", EntityType: "user", EntityID: strconv.FormatInt(familyID, 10),
+		Summary:  familyName + " signed in",
+		Metadata: audit.Meta("username", input.Username, "role", role),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) createSession(c *gin.Context, userID int64) {
@@ -425,12 +528,31 @@ func (s *Service) createSession(c *gin.Context, userID int64) {
 }
 
 func (s *Service) HandleLogout(c *gin.Context) {
+	var cu CurrentUser
+	hadSession := false
 	cookie, err := c.Cookie("session")
-	if err == nil {
+	if err == nil && cookie != "" {
+		if sess, ok := s.sessions.Get(cookie); ok {
+			cu = s.resolveSessionUser(sess.UserID)
+			hadSession = true
+		}
 		s.sessions.Delete(cookie)
 	}
 	s.setSessionCookie(c, "", -1)
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	entry := audit.Entry{
+		AuthMethod: "session", Action: "auth.logout", EntityType: "user",
+		Metadata: audit.Meta("had_session", hadSession),
+		Outcome:  audit.OutcomeSuccess,
+	}
+	if hadSession {
+		entry = withCurrentUser(entry, cu, "session")
+		entry.Summary = cu.Name + " signed out"
+	} else {
+		entry.ActorType = "anonymous"
+		entry.Summary = "logout without an active session"
+	}
+	audit.Log(c, s.db, entry)
 }
 
 // User management handlers
@@ -457,10 +579,18 @@ func (s *Service) GetUsers(c *gin.Context) {
 	c.JSON(http.StatusOK, users)
 }
 
+func actorLabel(c *gin.Context) string {
+	if cu := GetCurrentUser(c); cu.Name != "" {
+		return cu.Name
+	}
+	return "admin"
+}
+
 func (s *Service) SaveUser(c *gin.Context) {
 	var u models.User
 	if err := c.ShouldBindJSON(&u); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		s.audit(c, audit.Entry{Action: "user.save.failure", EntityType: "user", Summary: actorLabel(c) + " sent an invalid user payload", Metadata: audit.Meta("reason", "invalid_request"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	var passwordHash string
@@ -468,27 +598,32 @@ func (s *Service) SaveUser(c *gin.Context) {
 		hashed, err := bcrypt.GenerateFromPassword([]byte(u.Password), bcrypt.DefaultCost)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to hash password"})
+			s.audit(c, audit.Entry{Action: "user.save.failure", EntityType: "user", EntityID: strconv.Itoa(u.ID), Summary: actorLabel(c) + " failed to save user " + u.Username, Metadata: audit.Meta("reason", "hash_failed"), Outcome: audit.OutcomeFailure})
 			return
 		}
 		passwordHash = string(hashed)
 	}
+	created := u.ID == 0
 	if u.ID == 0 {
 		var adminCount int
 		s.db.QueryRow("SELECT COUNT(*) FROM admin_users WHERE username = ?", u.Username).Scan(&adminCount)
 		if adminCount > 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Username already taken"})
+			s.audit(c, audit.Entry{Action: "user.create.failure", EntityType: "user", Summary: actorLabel(c) + " tried to create duplicate user " + u.Username, Metadata: audit.Meta("username", u.Username, "reason", "username_taken"), Outcome: audit.OutcomeFailure})
 			return
 		}
 		var userCount int
 		s.db.QueryRow("SELECT COUNT(*) FROM users WHERE username = ?", u.Username).Scan(&userCount)
 		if userCount > 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Username already taken"})
+			s.audit(c, audit.Entry{Action: "user.create.failure", EntityType: "user", Summary: actorLabel(c) + " tried to create duplicate user " + u.Username, Metadata: audit.Meta("username", u.Username, "reason", "username_taken"), Outcome: audit.OutcomeFailure})
 			return
 		}
 		result, err := s.db.Exec("INSERT INTO users (username, display_name, email, color, avatar_url, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
 			u.Username, u.DisplayName, u.Email, u.Color, u.AvatarURL, passwordHash)
 		if err != nil {
 			httpx.ServerError(c, err)
+			s.audit(c, audit.Entry{Action: "user.create.failure", EntityType: "user", Summary: actorLabel(c) + " failed to create user " + u.Username, Metadata: audit.Meta("reason", "store_failed"), Outcome: audit.OutcomeFailure})
 			return
 		}
 		id, _ := result.LastInsertId()
@@ -512,6 +647,23 @@ func (s *Service) SaveUser(c *gin.Context) {
 	}
 	u.Password = ""
 	c.JSON(http.StatusOK, u)
+
+	verb := "updated"
+	action := "user.update"
+	if created {
+		verb = "created"
+		action = "user.create"
+	}
+	fields := []string{"username", "display_name", "email", "color", "avatar_url"}
+	meta := audit.Meta("username", u.Username, "display_name", u.DisplayName, "email", u.Email, "fields", fields, "login_changed", created || passwordHash != "")
+	s.audit(c, audit.Entry{
+		Action:     action,
+		EntityType: "user",
+		EntityID:   strconv.Itoa(u.ID),
+		Summary:    fmt.Sprintf("%s %s user #%d (%s)", actorLabel(c), verb, u.ID, u.Username),
+		Metadata:   meta,
+		Outcome:    audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) DeleteUser(c *gin.Context) {
@@ -521,11 +673,29 @@ func (s *Service) DeleteUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid user ID"})
 		return
 	}
+	var targetName string
+	_ = s.db.QueryRow("SELECT COALESCE(NULLIF(display_name,''), username, '') FROM users WHERE id = ?", id).Scan(&targetName)
 	if _, err := s.DeleteAccount(int64(id)); err != nil {
 		s.writeDeleteError(c, err)
+		outcome := audit.OutcomeFailure
+		if errors.Is(err, ErrLastAdmin) || errors.Is(err, ErrLegacyAdmin) {
+			outcome = audit.OutcomeDenied
+		}
+		s.audit(c, audit.Entry{
+			Action: "user.delete", EntityType: "user", EntityID: strconv.Itoa(id),
+			Summary:  fmt.Sprintf("%s failed to delete user #%d (%s): %v", actorLabel(c), id, targetName, err),
+			Metadata: audit.Meta("username", targetName, "reason", err.Error()),
+			Outcome:  outcome,
+		})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "user.delete", EntityType: "user", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted user #%d (%s)", actorLabel(c), id, targetName),
+		Metadata: audit.Meta("username", targetName),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) GetUserEvents(c *gin.Context) {
