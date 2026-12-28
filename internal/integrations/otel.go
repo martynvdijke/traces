@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -69,4 +70,10 @@ func (s *Service) SaveOtelConfig(c *gin.Context) {
 		s.log.Log("info", "otel", "OTel settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "settings.otel.save", EntityType: "settings", EntityID: "otel",
+		Summary:  auditActorName(c) + " saved OpenTelemetry settings",
+		Metadata: audit.Meta("endpoint", cfg.Endpoint, "traces_enabled", cfg.TracesEnabled, "metrics_enabled", cfg.MetricsEnabled, "logs_enabled", cfg.LogsEnabled),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }

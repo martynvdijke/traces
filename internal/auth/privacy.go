@@ -4,8 +4,11 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
+
+	"traces/internal/audit"
 )
 
 // PrivacySettings is the per-account analytics preference. Umami is the only
@@ -40,6 +43,13 @@ func (s *Service) GetPrivacySettings(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, PrivacySettings{AnalyticsOptOut: optOut == 1})
+	cu := GetCurrentUser(c)
+	s.audit(c, audit.Entry{
+		Action: "account.privacy.update", EntityType: "user", EntityID: strconv.FormatInt(userID, 10),
+		Summary:  cu.Name + " updated privacy settings (analytics_opt_out=" + strconv.FormatBool(optOut == 1) + ")",
+		Metadata: audit.Meta("analytics_opt_out", optOut == 1),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 // UpdatePrivacySettings handles PATCH /api/me/privacy.
@@ -51,6 +61,12 @@ func (s *Service) UpdatePrivacySettings(c *gin.Context) {
 	var input PrivacySettings
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body"})
+		s.audit(c, audit.Entry{
+			Action: "account.privacy.update", EntityType: "user",
+			EntityID: strconv.FormatInt(userID, 10),
+			Summary:  "invalid privacy settings update", Metadata: audit.Meta("reason", "invalid_request"),
+			Outcome: audit.OutcomeFailure,
+		})
 		return
 	}
 	optOut := 0

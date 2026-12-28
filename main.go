@@ -48,6 +48,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"traces/internal/audit"
 	"traces/internal/auth"
 	"traces/internal/database"
 	"traces/internal/demo"
@@ -240,6 +241,16 @@ func main() {
 
 	r := gin.Default()
 	r.MaxMultipartMemory = 32 << 20
+	// Only trust forwarding headers from configured proxies (default: loopback
+	// and private ranges, where the bundled nginx reverse proxy lives). Set
+	// TRUSTED_PROXIES=none to disable XFF handling entirely.
+	if err := r.SetTrustedProxies(parseTrustedProxies(os.Getenv("TRUSTED_PROXIES"))); err != nil {
+		log.Printf("Warning: invalid TRUSTED_PROXIES, falling back to loopback only: %v", err)
+		_ = r.SetTrustedProxies([]string{"127.0.0.1", "::1"})
+	}
+	// Audit context + safe fallback for any mutating request not explicitly
+	// audited by its handler.
+	r.Use(audit.RequestMiddleware(db))
 
 	var tpErr error
 	tel, tpErr = telemetry.New(telemetry.Config{Endpoint: otelEndpoint, ServiceName: otelServiceName, TracesEnabled: otelTracesEnabled, MetricsEnabled: otelMetricsEnabled, LogsEnabled: otelLogsEnabled})
@@ -407,6 +418,8 @@ func main() {
 			auth.GET("/logs/settings", authSvc.RequireAdmin(), logService.HandleGetLogSettings)
 			auth.POST("/logs/settings", authSvc.RequireAdmin(), logService.HandleUpdateLogSettings)
 			auth.GET("/logs/sources", authSvc.RequireAdmin(), logService.HandleGetLogSources)
+			// Append-only audit trail (admin-only, newest first, filterable).
+			auth.GET("/audit", authSvc.RequireAdmin(), audit.HandleList(db))
 		}
 	}
 
@@ -519,4 +532,25 @@ func main() {
 		log.Printf("HTTP server shutdown error: %v", err)
 	}
 	shutdownTelemetry()
+}
+
+// parseTrustedProxies resolves the CIDR/IP list of reverse proxies whose
+// X-Forwarded-For headers may be trusted. Empty input defaults to loopback and
+// private ranges; "none" disables proxy trust.
+func parseTrustedProxies(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return []string{"127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}
+	}
+	if strings.EqualFold(raw, "none") {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if v := strings.TrimSpace(p); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }

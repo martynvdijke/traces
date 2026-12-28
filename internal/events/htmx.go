@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -217,6 +219,7 @@ func (s *Service) htmxSaveEvent(c *gin.Context) {
 	title := strings.TrimSpace(data["title"])
 	if title == "" {
 		c.String(http.StatusBadRequest, "Title is required")
+		s.audit(c, audit.Entry{Action: "event.save.failure", EntityType: "event", Summary: actorName(c) + " tried to save an event without a title (htmx)", Metadata: audit.Meta("reason", "title_required"), Outcome: audit.OutcomeFailure})
 		return
 	}
 
@@ -233,6 +236,7 @@ func (s *Service) htmxSaveEvent(c *gin.Context) {
 	}
 	if revealAt != "" && !models.IsSealed(revealAt, time.Now()) {
 		c.String(http.StatusBadRequest, "reveal_at must be in the future")
+		s.audit(c, audit.Entry{Action: "event.save.failure", EntityType: "event", EntityID: data["id"], Summary: actorName(c) + " supplied a past reveal_at for event '" + title + "' (htmx)", Metadata: audit.Meta("reason", "reveal_at_not_future"), Outcome: audit.OutcomeFailure})
 		return
 	}
 	location := data["location"]
@@ -314,8 +318,9 @@ func (s *Service) htmxSaveEvent(c *gin.Context) {
 	}
 
 	eventID := id
+	created := id == 0
 	if id == 0 {
-		result, err := s.DB.Exec(`INSERT INTO timeline_events 
+		result, err := s.DB.Exec(`INSERT INTO timeline_events
 			(title, description, event_date, location, media_type, tags, recurring, event_start_time, event_end_time, person_id, reveal_at, revealed_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			title, desc, date, location, mediaType, tags, recurring, startTime, endTime, primaryPerson, revealAt, revealedAt)
@@ -326,7 +331,7 @@ func (s *Service) htmxSaveEvent(c *gin.Context) {
 		lid, _ := result.LastInsertId()
 		eventID = int(lid)
 	} else {
-		_, err := s.DB.Exec(`UPDATE timeline_events SET 
+		_, err := s.DB.Exec(`UPDATE timeline_events SET
 			title=?, description=?, event_date=?, location=?, media_type=?, tags=?, recurring=?, event_start_time=?, event_end_time=?, person_id=?,
 			reveal_at=?, revealed_at=?, is_public=CASE WHEN ? != '' THEN 0 ELSE is_public END
 			WHERE id=?`,
@@ -363,6 +368,16 @@ func (s *Service) htmxSaveEvent(c *gin.Context) {
 	}
 	c.Header("HX-Trigger", "reloadEvents")
 	s.Renderer.Render(c.Writer, "event-list", events)
+	action, verb := "event.update", "updated"
+	if created {
+		action, verb = "event.create", "created"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "event", EntityID: strconv.Itoa(eventID),
+		Summary:  fmt.Sprintf("%s %s event #%d (%s) via admin form", actorName(c), verb, eventID, title),
+		Metadata: audit.Meta("title", title, "date", date, "location", location, "media_type", mediaType, "tags", tags, "person_ids", personIDs, "sealed", revealAt != "", "channel", "htmx"),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxDeleteEvent(c *gin.Context) {
@@ -373,6 +388,8 @@ func (s *Service) htmxDeleteEvent(c *gin.Context) {
 		return
 	}
 
+	var title string
+	_ = s.DB.QueryRow("SELECT COALESCE(title,'') FROM timeline_events WHERE id=?", id).Scan(&title)
 	s.DB.Exec("UPDATE timeline_events SET deleted_at=datetime('now') WHERE id=?", id)
 
 	events, err := s.getEventsQuery("", "", "", "", "", "", "100", "")
@@ -381,6 +398,11 @@ func (s *Service) htmxDeleteEvent(c *gin.Context) {
 		return
 	}
 	s.Renderer.Render(c.Writer, "event-list", events)
+	s.audit(c, audit.Entry{
+		Action: "event.delete", EntityType: "event", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted event #%d (%s) via admin form", actorName(c), id, title),
+		Metadata: audit.Meta("title", title, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxEditEventForm(c *gin.Context) {
@@ -478,13 +500,27 @@ func (s *Service) htmxSavePerson(c *gin.Context) {
 		color = models.DefaultColor
 	}
 
+	created := id == 0
 	if id == 0 {
-		s.DB.Exec("INSERT INTO persons (name, bio, birth_date, color) VALUES (?, ?, ?, ?)", name, bio, birthDate, color)
+		if res, err := s.DB.Exec("INSERT INTO persons (name, bio, birth_date, color) VALUES (?, ?, ?, ?)", name, bio, birthDate, color); err == nil {
+			if lid, err := res.LastInsertId(); err == nil {
+				id = int(lid)
+			}
+		}
 	} else {
 		s.DB.Exec("UPDATE persons SET name=?, bio=?, birth_date=?, color=? WHERE id=?", name, bio, birthDate, color, id)
 	}
 
 	s.htmxListPersons(c)
+	action, verb := "person.update", "updated"
+	if created {
+		action, verb = "person.create", "created"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "person", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s %s person #%d (%s) via admin form", actorName(c), verb, id, name),
+		Metadata: audit.Meta("name", name, "birth_date", birthDate, "color", color, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxDeletePerson(c *gin.Context) {
@@ -495,11 +531,22 @@ func (s *Service) htmxDeletePerson(c *gin.Context) {
 		return
 	}
 
+	var name string
+	_ = s.DB.QueryRow("SELECT COALESCE(name,'') FROM persons WHERE id=?", id).Scan(&name)
 	s.DB.Exec("UPDATE timeline_events SET person_id = NULL WHERE person_id = ?", id)
 	s.DB.Exec("DELETE FROM event_people WHERE person_id=?", id)
 	s.DB.Exec("DELETE FROM persons WHERE id=?", id)
 
+	s.htmxDeletePersonAudit(c, id, name)
 	s.htmxListPersons(c)
+}
+
+func (s *Service) htmxDeletePersonAudit(c *gin.Context, id int, name string) {
+	s.audit(c, audit.Entry{
+		Action: "person.delete", EntityType: "person", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted person #%d (%s) via admin form", actorName(c), id, name),
+		Metadata: audit.Meta("name", name, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxPersonEvents(c *gin.Context) {
@@ -545,6 +592,11 @@ func (s *Service) htmxDeleteTag(c *gin.Context) {
 	s.DB.Exec(`UPDATE timeline_events SET tags = TRIM(REPLACE(tags, ',', '')) WHERE tags LIKE ?`, name)
 
 	s.htmxListTags(c)
+	s.audit(c, audit.Entry{
+		Action: "tag.delete", EntityType: "tag", EntityID: name,
+		Summary:  fmt.Sprintf("%s deleted tag %q via admin form", actorName(c), name),
+		Metadata: audit.Meta("name", name, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxRenameTag(c *gin.Context) {
@@ -557,6 +609,11 @@ func (s *Service) htmxRenameTag(c *gin.Context) {
 	s.DB.Exec(`UPDATE timeline_events SET tags = REPLACE(tags, ?, ?) WHERE tags LIKE ?`, oldName, newName, "%"+oldName+"%")
 
 	s.htmxListTags(c)
+	s.audit(c, audit.Entry{
+		Action: "tag.rename", EntityType: "tag", EntityID: oldName,
+		Summary:  fmt.Sprintf("%s renamed tag %q to %q via admin form", actorName(c), oldName, newName),
+		Metadata: audit.Meta("old_name", oldName, "new_name", newName, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxListCollections(c *gin.Context) {
@@ -590,13 +647,27 @@ func (s *Service) htmxSaveCollection(c *gin.Context) {
 		color = models.DefaultColor
 	}
 
+	created := id == 0
 	if id == 0 {
-		s.DB.Exec("INSERT INTO collections (name, description, color) VALUES (?, ?, ?)", name, description, color)
+		if res, err := s.DB.Exec("INSERT INTO collections (name, description, color) VALUES (?, ?, ?)", name, description, color); err == nil {
+			if lid, err := res.LastInsertId(); err == nil {
+				id = int(lid)
+			}
+		}
 	} else {
 		s.DB.Exec("UPDATE collections SET name=?, description=?, color=? WHERE id=?", name, description, color, id)
 	}
 
 	s.htmxListCollections(c)
+	action, verb := "collection.update", "updated"
+	if created {
+		action, verb = "collection.create", "created"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "collection", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s %s collection #%d (%s) via admin form", actorName(c), verb, id, name),
+		Metadata: audit.Meta("name", name, "description", description, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxDeleteCollection(c *gin.Context) {
@@ -607,10 +678,17 @@ func (s *Service) htmxDeleteCollection(c *gin.Context) {
 		return
 	}
 
+	var name string
+	_ = s.DB.QueryRow("SELECT COALESCE(name,'') FROM collections WHERE id=?", id).Scan(&name)
 	s.DB.Exec("DELETE FROM collection_events WHERE collection_id = ?", id)
 	s.DB.Exec("DELETE FROM collections WHERE id=?", id)
 
 	s.htmxListCollections(c)
+	s.audit(c, audit.Entry{
+		Action: "collection.delete", EntityType: "collection", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted collection #%d (%s) via admin form", actorName(c), id, name),
+		Metadata: audit.Meta("name", name, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxEditCollectionForm(c *gin.Context) {
@@ -664,13 +742,27 @@ func (s *Service) htmxSaveTemplate(c *gin.Context) {
 	tags := data["tags"]
 	location := data["location"]
 
+	created := id == 0
 	if id == 0 {
-		s.DB.Exec("INSERT INTO event_templates (title, tags, location) VALUES (?, ?, ?)", title, tags, location)
+		if res, err := s.DB.Exec("INSERT INTO event_templates (title, tags, location) VALUES (?, ?, ?)", title, tags, location); err == nil {
+			if lid, err := res.LastInsertId(); err == nil {
+				id = int(lid)
+			}
+		}
 	} else {
 		s.DB.Exec("UPDATE event_templates SET title=?, tags=?, location=? WHERE id=?", title, tags, location, id)
 	}
 
 	s.htmxListTemplates(c)
+	action, verb := "template.update", "updated"
+	if created {
+		action, verb = "template.create", "created"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "template", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s %s template #%d (%s) via admin form", actorName(c), verb, id, title),
+		Metadata: audit.Meta("title", title, "tags", tags, "location", location, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxDeleteTemplate(c *gin.Context) {
@@ -681,9 +773,16 @@ func (s *Service) htmxDeleteTemplate(c *gin.Context) {
 		return
 	}
 
+	var title string
+	_ = s.DB.QueryRow("SELECT COALESCE(title,'') FROM event_templates WHERE id=?", id).Scan(&title)
 	s.DB.Exec("DELETE FROM event_templates WHERE id=?", id)
 
 	s.htmxListTemplates(c)
+	s.audit(c, audit.Entry{
+		Action: "template.delete", EntityType: "template", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted template #%d (%s) via admin form", actorName(c), id, title),
+		Metadata: audit.Meta("title", title, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxEditTemplateForm(c *gin.Context) {
@@ -745,13 +844,27 @@ func (s *Service) htmxSaveUser(c *gin.Context) {
 		color = models.DefaultColor
 	}
 
+	created := id == 0
 	if id == 0 {
-		s.DB.Exec("INSERT INTO users (username, display_name, email, color) VALUES (?, ?, ?, ?)", username, displayName, email, color)
+		if res, err := s.DB.Exec("INSERT INTO users (username, display_name, email, color) VALUES (?, ?, ?, ?)", username, displayName, email, color); err == nil {
+			if lid, err := res.LastInsertId(); err == nil {
+				id = int(lid)
+			}
+		}
 	} else {
 		s.DB.Exec("UPDATE users SET username=?, display_name=?, email=?, color=? WHERE id=?", username, displayName, email, color, id)
 	}
 
 	s.htmxListUsers(c)
+	action, verb := "user.update", "updated"
+	if created {
+		action, verb = "user.create", "created"
+	}
+	s.audit(c, audit.Entry{
+		Action: action, EntityType: "user", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s %s user #%d (%s) via admin form", actorName(c), verb, id, username),
+		Metadata: audit.Meta("username", username, "display_name", displayName, "email", email, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxDeleteUser(c *gin.Context) {
@@ -762,10 +875,17 @@ func (s *Service) htmxDeleteUser(c *gin.Context) {
 		return
 	}
 
+	var username string
+	_ = s.DB.QueryRow("SELECT COALESCE(username,'') FROM users WHERE id=?", id).Scan(&username)
 	s.DB.Exec("UPDATE timeline_events SET user_id = 0 WHERE user_id = ?", id)
 	s.DB.Exec("DELETE FROM users WHERE id=?", id)
 
 	s.htmxListUsers(c)
+	s.audit(c, audit.Entry{
+		Action: "user.delete", EntityType: "user", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s deleted user #%d (%s) via admin form", actorName(c), id, username),
+		Metadata: audit.Meta("username", username, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxEditUserForm(c *gin.Context) {
@@ -821,6 +941,11 @@ func (s *Service) htmxRestoreEvent(c *gin.Context) {
 
 	s.DB.Exec("UPDATE timeline_events SET deleted_at=NULL WHERE id=?", id)
 	s.htmxListTrash(c)
+	s.audit(c, audit.Entry{
+		Action: "event.restore", EntityType: "event", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s restored event #%d from trash via admin form", actorName(c), id),
+		Metadata: audit.Meta("ids", []int{id}, "restored", 1, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxPermanentDelete(c *gin.Context) {
@@ -831,8 +956,8 @@ func (s *Service) htmxPermanentDelete(c *gin.Context) {
 		return
 	}
 
-	var mediaURL string
-	s.DB.QueryRow("SELECT media_url FROM timeline_events WHERE id=?", id).Scan(&mediaURL)
+	var mediaURL, title string
+	s.DB.QueryRow("SELECT COALESCE(media_url,''), COALESCE(title,'') FROM timeline_events WHERE id=?", id).Scan(&mediaURL, &title)
 
 	s.DB.Exec("DELETE FROM event_people WHERE event_id=?", id)
 	s.DB.Exec("DELETE FROM timeline_events WHERE id=?", id)
@@ -846,10 +971,21 @@ func (s *Service) htmxPermanentDelete(c *gin.Context) {
 	}
 
 	s.htmxListTrash(c)
+	s.audit(c, audit.Entry{
+		Action: "event.permanent_delete", EntityType: "event", EntityID: strconv.Itoa(id),
+		Summary:  fmt.Sprintf("%s permanently deleted event #%d (%s) via admin form", actorName(c), id, title),
+		Metadata: audit.Meta("title", title, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) htmxEmptyTrash(c *gin.Context) {
 	s.DB.Exec("DELETE FROM event_people WHERE event_id IN (SELECT id FROM timeline_events WHERE deleted_at IS NOT NULL AND deleted_at != '')")
-	s.DB.Exec("DELETE FROM timeline_events WHERE deleted_at IS NOT NULL AND deleted_at != ''")
+	res, _ := s.DB.Exec("DELETE FROM timeline_events WHERE deleted_at IS NOT NULL AND deleted_at != ''")
+	count, _ := res.RowsAffected()
 	s.htmxListTrash(c)
+	s.audit(c, audit.Entry{
+		Action: "event.empty_trash", EntityType: "event",
+		Summary:  fmt.Sprintf("%s emptied trash (%d event(s) permanently deleted) via admin form", actorName(c), count),
+		Metadata: audit.Meta("permanently_deleted", count, "channel", "htmx"), Outcome: audit.OutcomeSuccess,
+	})
 }

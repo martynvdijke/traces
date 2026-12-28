@@ -6,7 +6,10 @@ import (
 	"sort"
 	"strings"
 
+	"fmt"
+
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -95,6 +98,11 @@ func (s *Service) RenameTag(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "updated": updated})
+	s.audit(c, audit.Entry{
+		Action: "tag.rename", EntityType: "tag", EntityID: input.OldName,
+		Summary:  fmt.Sprintf("%s renamed tag %q to %q on %d event(s)", actorName(c), input.OldName, input.NewName, updated),
+		Metadata: audit.Meta("old_name", input.OldName, "new_name", input.NewName, "updated", updated), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) DeleteTag(c *gin.Context) {
@@ -140,6 +148,11 @@ func (s *Service) DeleteTag(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "updated": updated})
+	s.audit(c, audit.Entry{
+		Action: "tag.delete", EntityType: "tag", EntityID: input.Name,
+		Summary:  fmt.Sprintf("%s deleted tag %q from %d event(s)", actorName(c), input.Name, updated),
+		Metadata: audit.Meta("name", input.Name, "updated", updated), Outcome: audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) MergeTags(c *gin.Context) {
@@ -189,4 +202,9 @@ func (s *Service) MergeTags(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "updated": updated})
+	s.audit(c, audit.Entry{
+		Action: "tag.merge", EntityType: "tag", EntityID: input.Source,
+		Summary:  fmt.Sprintf("%s merged tag %q into %q on %d event(s)", actorName(c), input.Source, input.Target, updated),
+		Metadata: audit.Meta("source", input.Source, "target", input.Target, "updated", updated), Outcome: audit.OutcomeSuccess,
+	})
 }

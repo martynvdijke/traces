@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/oauth2"
 
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -196,26 +198,41 @@ func (s *Service) HandleOIDCLogin(c *gin.Context) {
 	c.Redirect(http.StatusFound, authURL)
 }
 
+func (s *Service) auditOIDCFailure(c *gin.Context, reason string) {
+	c.Set(audit.CtxKeyActorType, "anonymous")
+	audit.Log(c, s.db, audit.Entry{
+		ActorType: "anonymous", ActorUsername: c.Query("login_hint"), AuthMethod: "oidc",
+		Action: "auth.oidc.login.failure", EntityType: "user",
+		Summary:  "OIDC sign-in failed (" + reason + ")",
+		Metadata: audit.Meta("reason", reason, "mobile", isMobileOIDC(c)),
+		Outcome:  audit.OutcomeFailure,
+	})
+}
+
 func (s *Service) HandleOIDCCallback(c *gin.Context) {
 	if !s.OIDCReady() {
 		oidcCallbackFail(c, http.StatusNotFound, "OIDC login is not enabled")
+		s.auditOIDCFailure(c, "not_enabled")
 		return
 	}
 	mobile := isMobileOIDC(c)
 	stateCookie, err := c.Cookie("oidc_state")
 	if err != nil || stateCookie == "" || c.Query("state") != stateCookie {
 		oidcCallbackFail(c, http.StatusBadRequest, "Invalid state")
+		s.auditOIDCFailure(c, "invalid_state")
 		return
 	}
 	verifier, err := c.Cookie("oidc_verifier")
 	if err != nil || verifier == "" {
 		oidcCallbackFail(c, http.StatusBadRequest, "Missing PKCE verifier")
+		s.auditOIDCFailure(c, "missing_verifier")
 		return
 	}
 	nonce, _ := c.Cookie("oidc_nonce")
 	if err := s.ensureOIDCProvider(c.Request.Context()); err != nil {
 		log.Printf("[OIDC] Discovery failed for %s: %v", s.oidcCfg.IssuerURL, err)
 		oidcCallbackFail(c, http.StatusBadGateway, "Identity provider unavailable")
+		s.auditOIDCFailure(c, "provider_unavailable")
 		return
 	}
 
@@ -228,30 +245,36 @@ func (s *Service) HandleOIDCCallback(c *gin.Context) {
 	token, err := cfg.Exchange(ctx, c.Query("code"), oauth2.VerifierOption(verifier))
 	if err != nil {
 		oidcCallbackFail(c, http.StatusUnauthorized, "Code exchange failed")
+		s.auditOIDCFailure(c, "code_exchange_failed")
 		return
 	}
 	rawID, ok := token.Extra("id_token").(string)
 	if !ok || rawID == "" {
 		oidcCallbackFail(c, http.StatusUnauthorized, "No ID token returned")
+		s.auditOIDCFailure(c, "no_id_token")
 		return
 	}
 	idToken, err := verifierCfg.Verify(ctx, rawID)
 	if err != nil {
 		oidcCallbackFail(c, http.StatusUnauthorized, "Invalid ID token")
+		s.auditOIDCFailure(c, "invalid_id_token")
 		return
 	}
 	if nonce != "" && idToken.Nonce != nonce {
 		oidcCallbackFail(c, http.StatusUnauthorized, "Invalid nonce")
+		s.auditOIDCFailure(c, "invalid_nonce")
 		return
 	}
 	var claims oidcClaims
 	if err := idToken.Claims(&claims); err != nil {
 		oidcCallbackFail(c, http.StatusUnauthorized, "Invalid ID token claims")
+		s.auditOIDCFailure(c, "invalid_claims")
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(claims.Email))
 	if email == "" || !claims.EmailVerified {
 		oidcCallbackFail(c, http.StatusForbidden, "Verified email required")
+		s.auditOIDCFailure(c, "email_not_verified")
 		return
 	}
 	name := claims.Name
@@ -266,29 +289,61 @@ func (s *Service) HandleOIDCCallback(c *gin.Context) {
 			clearOIDCTempCookies(c)
 			httpx.ServerError(c, err)
 		}
+		s.auditOIDCFailure(c, "provision_failed")
 		return
 	}
 	clearOIDCTempCookies(c)
 	c.Header("Cache-Control", "no-store")
+
+	var displayName, username string
+	var isAdmin int
+	_ = s.db.QueryRow("SELECT COALESCE(NULLIF(display_name,''), username, ''), COALESCE(username, ''), COALESCE(is_admin, 0) FROM users WHERE id = ?", userID).Scan(&displayName, &username, &isAdmin)
+	if displayName == "" {
+		displayName = username
+	}
+	if displayName == "" {
+		displayName = email
+	}
+	role := "user"
+	if isAdmin == 1 {
+		role = "admin"
+	}
+	oidcSuccess := func(flow string) {
+		accountType := "user"
+		if isAdmin == 1 {
+			accountType = "admin"
+		}
+		audit.Log(c, s.db, audit.Entry{
+			ActorType: accountType, ActorID: strconv.FormatInt(userID, 10), ActorUsername: displayName, ActorRole: role,
+			AuthMethod: "oidc", Action: "auth.oidc.login.success", EntityType: "user", EntityID: strconv.FormatInt(userID, 10),
+			Summary:  "OIDC sign-in for " + displayName + " (" + email + ")",
+			Metadata: audit.Meta("email", email, "username", username, "role", role, "flow", flow),
+			Outcome:  audit.OutcomeSuccess,
+		})
+	}
 	if mobile {
 		code, err := s.createMobileAuthCode(userID)
 		if err != nil {
 			log.Printf("[OIDC] Failed to create mobile auth code: %v", err)
 			c.Redirect(http.StatusFound, mobileAuthCallbackURL+"?error="+url.QueryEscape("Could not complete sign-in"))
+			s.auditOIDCFailure(c, "mobile_code_failed")
 			return
 		}
 		c.Redirect(http.StatusFound, mobileAuthCallbackURL+"?code="+url.QueryEscape(code))
+		oidcSuccess("mobile")
 		return
 	}
 	sessionID, err := GenerateSessionID()
 	if err != nil {
 		httpx.ServerError(c, err)
+		s.auditOIDCFailure(c, "session_failed")
 		return
 	}
 	s.sessions.Set(sessionID, SessionInfo{UserID: userID, ExpiresAt: s.sessionExpiry()})
 	s.sessions.SetCSRF(sessionID, oidcCSRFToken(sessionID))
 	s.setSessionCookie(c, sessionID, s.sessionMaxAge())
 	c.Redirect(http.StatusFound, "/admin.html")
+	oidcSuccess("browser")
 }
 
 func oidcCSRFToken(sessionID string) string {
@@ -300,7 +355,13 @@ func (s *Service) HandleOIDCLogout(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "OIDC login is not enabled"})
 		return
 	}
+	var cu CurrentUser
+	hadSession := false
 	if cookie, err := c.Cookie("session"); err == nil {
+		if sess, ok := s.sessions.Get(cookie); ok {
+			cu = s.resolveSessionUser(sess.UserID)
+			hadSession = true
+		}
 		s.sessions.DeleteWithCSRF(cookie)
 	}
 	http.SetCookie(c.Writer, &http.Cookie{
@@ -312,6 +373,15 @@ func (s *Service) HandleOIDCLogout(c *gin.Context) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	c.Redirect(http.StatusFound, s.oidcCfg.IssuerURL+"/logout")
+	entry := audit.Entry{AuthMethod: "oidc", Action: "auth.logout", EntityType: "user", Metadata: audit.Meta("had_session", hadSession), Outcome: audit.OutcomeSuccess}
+	if hadSession {
+		entry = withCurrentUser(entry, cu, "oidc")
+		entry.Summary = cu.Name + " signed out (OIDC)"
+	} else {
+		entry.ActorType = "anonymous"
+		entry.Summary = "OIDC logout without an active session"
+	}
+	audit.Log(c, s.db, entry)
 }
 
 func oidcIsAdmin(groups []string) bool {

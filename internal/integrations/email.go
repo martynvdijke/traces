@@ -7,6 +7,7 @@ import (
 	"net/smtp"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -47,6 +48,12 @@ func (s *Service) SaveEmailConfig(c *gin.Context) {
 		s.log.Log("info", "email", "Email settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.audit(c, audit.Entry{
+		Action: "settings.email.save", EntityType: "settings", EntityID: "email",
+		Summary:  auditActorName(c) + " saved email settings",
+		Metadata: audit.Meta("smtp_host", cfg.SMTPHost, "smtp_port", cfg.SMTPPort, "from_addr", cfg.FromAddr, "to_addr", cfg.ToAddr, "has_auth", cfg.SMTPUser != ""),
+		Outcome:  audit.OutcomeSuccess,
+	})
 }
 
 func (s *Service) TestEmail(c *gin.Context) {
@@ -65,12 +72,14 @@ func (s *Service) TestEmail(c *gin.Context) {
 			s.log.Log("error", "email", "Email test failed: "+err.Error(), nil)
 		}
 		c.JSON(http.StatusBadGateway, gin.H{"error": "Failed to send email"})
+		s.auditTest(c, "email", audit.OutcomeFailure, "email test failed", audit.Meta("to_addr", cfg.ToAddr))
 		return
 	}
 	if s.log != nil {
 		s.log.Log("info", "email", "Email test sent successfully", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Test email sent successfully"})
+	s.auditTest(c, "email", audit.OutcomeSuccess, "sent an email test message", audit.Meta("to_addr", cfg.ToAddr))
 }
 
 // SendEmail sends an email via SMTP.

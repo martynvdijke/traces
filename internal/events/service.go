@@ -3,8 +3,11 @@ package events
 import (
 	"database/sql"
 
+	"github.com/gin-gonic/gin"
 	"go.opentelemetry.io/otel/trace"
 
+	"traces/internal/audit"
+	"traces/internal/auth"
 	"traces/internal/httpx"
 	"traces/internal/integrations"
 	"traces/internal/logging"
@@ -38,4 +41,18 @@ func (s *Service) isPublicMode() bool {
 		return s.Deps.PublicMode()
 	}
 	return false
+}
+
+// audit records an explicit audit entry for a mutating event operation. The
+// request actor, IP, user agent and status are filled by the audit helper.
+func (s *Service) audit(c *gin.Context, e audit.Entry) {
+	audit.Log(c, s.DB, e)
+}
+
+// actorName returns the current actor's display name for summaries.
+func actorName(c *gin.Context) string {
+	if cu := auth.GetCurrentUser(c); cu.Name != "" {
+		return cu.Name
+	}
+	return "unknown"
 }

@@ -3,12 +3,14 @@ package integrations
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"traces/internal/audit"
 	"traces/internal/httpx"
 	"traces/internal/models"
 )
@@ -50,6 +52,7 @@ func (s *Service) SaveOllamaConfig(c *gin.Context) {
 		s.log.Log("info", "ollama", "Ollama settings saved", nil)
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	s.auditConfigSave(c, "ollama", cfg.Enabled, audit.Meta("url", cfg.URL, "model", cfg.Model))
 }
 
 func (s *Service) AutoTagEvent(c *gin.Context) {
@@ -131,4 +134,9 @@ func (s *Service) AutoTagEvent(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, gin.H{"tags": cleanTags})
+	s.audit(c, audit.Entry{
+		Action: "integration.ollama.autotag", EntityType: "settings", EntityID: "ollama",
+		Summary:  fmt.Sprintf("%s requested AI tag suggestions (%d returned)", auditActorName(c), len(cleanTags)),
+		Metadata: audit.Meta("model", ollamaModel, "suggestions", len(cleanTags)), Outcome: audit.OutcomeSuccess,
+	})
 }

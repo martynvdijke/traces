@@ -823,6 +823,7 @@
                             <li class="nav-item"><button class="nav-link" id="ollama-tab" data-bs-toggle="tab" data-bs-target="#ollama-pane" type="button" aria-label="AI tab"><i class="fa-solid fa-robot me-2" aria-hidden="true"></i>AI</button></li>
                             <li class="nav-item"><button class="nav-link" id="backup-tab" data-bs-toggle="tab" data-bs-target="#backup-pane" type="button" aria-label="Backup tab"><i class="fa-solid fa-database me-2" aria-hidden="true"></i>Backup</button></li>
                             <li class="nav-item"><button class="nav-link" id="logs-tab" data-bs-toggle="tab" data-bs-target="#logs-pane" type="button" aria-label="Logs tab"><i class="fa-solid fa-list me-2" aria-hidden="true"></i>Logs</button></li>
+                            <li class="nav-item"><button class="nav-link" id="audit-tab" data-bs-toggle="tab" data-bs-target="#audit-pane" type="button" aria-label="Audit tab"><i class="fa-solid fa-shield-halved me-2" aria-hidden="true"></i>Audit</button></li>
                         </ul>
                     </div>
                     <div class="admin-nav-group">
@@ -1551,6 +1552,96 @@
                             <div class="d-flex gap-2">
                                 <button class="btn btn-sm btn-outline-primary" id="log-prev-btn" onclick="loadLogsPrev()" aria-label="Previous page"><i class="fa-solid fa-chevron-left me-1" aria-hidden="true"></i> Previous</button>
                                 <button class="btn btn-sm btn-outline-primary" id="log-next-btn" onclick="loadLogsNext()" aria-label="Next page">Next <i class="fa-solid fa-chevron-right ms-1" aria-hidden="true"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- AUDIT TAB -->
+            <div class="tab-pane fade" id="audit-pane">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="fw-bold mb-0"><i class="fa-solid fa-shield-halved me-2 text-primary" aria-hidden="true"></i>Audit Trail</h5>
+                </div>
+
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <div class="row g-2 align-items-end">
+                            <div class="col-sm-2">
+                                <label class="form-label small mb-1" for="audit-filter-actor">Actor</label>
+                                <input type="text" class="form-control form-control-sm" id="audit-filter-actor" placeholder="Username or id" aria-label="Filter audit by actor">
+                            </div>
+                            <div class="col-sm-2">
+                                <label class="form-label small mb-1" for="audit-filter-action">Action</label>
+                                <input type="text" class="form-control form-control-sm" id="audit-filter-action" placeholder="e.g. event.delete" aria-label="Filter audit by action">
+                            </div>
+                            <div class="col-sm-2">
+                                <label class="form-label small mb-1" for="audit-filter-entity-type">Entity type</label>
+                                <input type="text" class="form-control form-control-sm" id="audit-filter-entity-type" placeholder="event, user..." aria-label="Filter audit by entity type">
+                            </div>
+                            <div class="col-sm-1">
+                                <label class="form-label small mb-1" for="audit-filter-entity-id">Entity ID</label>
+                                <input type="text" class="form-control form-control-sm" id="audit-filter-entity-id" aria-label="Filter audit by entity ID">
+                            </div>
+                            <div class="col-sm-2">
+                                <label class="form-label small mb-1" for="audit-filter-ip">IP address</label>
+                                <input type="text" class="form-control form-control-sm" id="audit-filter-ip" placeholder="e.g. 10.0.0.5" aria-label="Filter audit by IP">
+                            </div>
+                            <div class="col-sm-1">
+                                <label class="form-label small mb-1" for="audit-filter-status">Outcome</label>
+                                <select class="form-select form-select-sm" id="audit-filter-status" aria-label="Filter audit by outcome">
+                                    <option value="">All</option>
+                                    <option value="success">Success</option>
+                                    <option value="failure">Failure</option>
+                                    <option value="denied">Denied</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-1">
+                                <label class="form-label small mb-1" for="audit-filter-from">From</label>
+                                <input type="date" class="form-control form-control-sm" id="audit-filter-from" aria-label="Filter audit from date">
+                            </div>
+                            <div class="col-sm-1">
+                                <label class="form-label small mb-1" for="audit-filter-to">To</label>
+                                <input type="date" class="form-control form-control-sm" id="audit-filter-to" aria-label="Filter audit to date">
+                            </div>
+                        </div>
+                        <div class="d-flex gap-2 mt-2">
+                            <button class="btn btn-sm btn-primary" onclick="applyAuditFilters()" aria-label="Apply audit filters"><i class="fa-solid fa-search me-1" aria-hidden="true"></i> Filter</button>
+                            <button class="btn btn-sm btn-outline-primary" onclick="loadAudit()" aria-label="Refresh audit log"><i class="fa-solid fa-rotate me-1" aria-hidden="true"></i> Refresh</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header d-flex justify-content-between align-items-center">
+                        <span><i class="fa-solid fa-shield-halved me-2" aria-hidden="true"></i>Audit Entries <span class="text-muted small" id="audit-count"></span></span>
+                        <span class="text-muted small">Append-only</span>
+                    </div>
+                    <div class="card-body">
+                        <div class="table-responsive">
+                            <table class="table table-hover table-sm" id="audit-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:150px">Time</th>
+                                        <th style="width:130px">Actor</th>
+                                        <th style="width:120px">IP / Auth</th>
+                                        <th style="width:150px">Action</th>
+                                        <th style="width:110px">Entity</th>
+                                        <th>Summary</th>
+                                        <th style="width:80px">Outcome</th>
+                                        <th style="width:70px">Details</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="audit-list">
+                                    <tr><td colspan="8" class="text-center text-muted py-4"><i class="fa-solid fa-spinner fa-spin me-2" aria-hidden="true"></i>Loading audit entries...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mt-3" id="audit-pagination" style="display:none">
+                            <span class="text-muted small" id="audit-page-info"></span>
+                            <div class="d-flex gap-2">
+                                <button class="btn btn-sm btn-outline-primary" id="audit-prev-btn" onclick="loadAuditPrev()" aria-label="Previous audit page"><i class="fa-solid fa-chevron-left me-1" aria-hidden="true"></i> Previous</button>
+                                <button class="btn btn-sm btn-outline-primary" id="audit-next-btn" onclick="loadAuditNext()" aria-label="Next audit page">Next <i class="fa-solid fa-chevron-right ms-1" aria-hidden="true"></i></button>
                             </div>
                         </div>
                     </div>
