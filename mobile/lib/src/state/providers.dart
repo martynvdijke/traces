@@ -1,4 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:gal/gal.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/api/api_client.dart';
@@ -62,6 +64,19 @@ final statsRepositoryProvider = Provider<StatsRepository>(
 
 final mediaRepositoryProvider = Provider<MediaRepository>(
   (ref) => MediaRepository(ref.watch(apiClientProvider)),
+);
+
+/// Camera/gallery picker used by the capture screen. Kept behind a provider so
+/// widget tests can supply a fake instead of the platform plugin.
+final imagePickerProvider = Provider<ImagePicker>((ref) => ImagePicker());
+
+/// Saves a captured photo to the device gallery. [Gal.putImage] requests
+/// storage permission itself on Android versions that need it.
+typedef GalleryImageSaver = Future<void> Function(String path);
+
+final galleryImageSaverProvider = Provider<GalleryImageSaver>(
+  (ref) =>
+      (path) => Gal.putImage(path),
 );
 
 // --- Timeline year & filters ------------------------------------------------

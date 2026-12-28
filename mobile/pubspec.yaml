@@ -39,6 +39,7 @@ dependencies:
   flutter_map: ^8.3.2
   latlong2: ^0.10.1
   image_picker: ^1.2.4
+  gal: ^3.0.2
   geolocator: ^14.1.1
   flutter_secure_storage: ^11.2.0
   flutter_web_auth_2: ^6.0.0

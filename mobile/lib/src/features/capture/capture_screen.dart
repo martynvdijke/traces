@@ -24,7 +24,7 @@ class CaptureScreen extends ConsumerStatefulWidget {
 }
 
 class _CaptureScreenState extends ConsumerState<CaptureScreen> {
-  final ImagePicker _picker = ImagePicker();
+  ImagePicker get _picker => ref.read(imagePickerProvider);
   final TextEditingController _title = TextEditingController();
   final TextEditingController _description = TextEditingController();
   final TextEditingController _location = TextEditingController();
@@ -64,9 +64,23 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         maxWidth: 4096,
       );
       if (file == null) return;
+      if (source == ImageSource.camera) {
+        await _saveCapturedPhoto(file.path);
+      }
+      if (!mounted) return;
       _setDraft(file.path, 'image');
     } catch (error) {
       _fail('Could not open $error');
+    }
+  }
+
+  /// Puts a freshly captured photo in the device gallery. Best-effort: a
+  /// failed or denied save must never block previewing or uploading it.
+  Future<void> _saveCapturedPhoto(String path) async {
+    try {
+      await ref.read(galleryImageSaverProvider)(path);
+    } catch (_) {
+      // The draft still uploads even when the gallery rejects the copy.
     }
   }
 
