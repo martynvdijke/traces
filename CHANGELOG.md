@@ -1,3 +1,10 @@
+# [2.17.0](https://github.com/martynvdijke/traces/compare/v2.16.5...v2.17.0) (2026-12-28)
+
+
+### Features
+
+* add account and operation audit logging ([#172](https://github.com/martynvdijke/traces/issues/172)) ([bdcfad7](https://github.com/martynvdijke/traces/commit/bdcfad7b9d98f4468c9685276c43b25c0eb9bf10))
+
 ## [2.16.5](https://github.com/martynvdijke/traces/compare/v2.16.4...v2.16.5) (2026-12-27)
 
 ## [2.16.4](https://github.com/martynvdijke/traces/compare/v2.16.3...v2.16.4) (2026-12-26)
