@@ -11,6 +11,20 @@ void main() {
     expect(manifest, contains('android.permission.INTERNET'));
   });
 
+  test('manifest allows saving camera photos to the gallery on API <= 29', () {
+    expect(
+      manifest,
+      matches(
+        RegExp(
+          r'android:name="android\.permission\.WRITE_EXTERNAL_STORAGE"'
+          r'\s+android:maxSdkVersion="29"',
+        ),
+      ),
+      reason:
+          'gal needs WRITE_EXTERNAL_STORAGE to save on Android 10 and older',
+    );
+  });
+
   test('release manifest blocks cleartext, debug permits local HTTP', () {
     expect(
       manifest,
