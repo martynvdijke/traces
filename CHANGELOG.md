@@ -1,3 +1,10 @@
+# [2.19.0](https://github.com/martynvdijke/traces/compare/v2.18.0...v2.19.0) (2026-12-29)
+
+
+### Features
+
+* **mobile:** save timeline pictures to device gallery ([#174](https://github.com/martynvdijke/traces/issues/174)) ([e7eebeb](https://github.com/martynvdijke/traces/commit/e7eebeb14c51ff5085a4b9067055d0a84d49d3a4))
+
 # [2.18.0](https://github.com/martynvdijke/traces/compare/v2.17.0...v2.18.0) (2026-12-28)
 
 
