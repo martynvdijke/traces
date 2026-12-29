@@ -7,6 +7,7 @@ import '../../data/models/timeline_event.dart';
 import '../../state/providers.dart';
 import '../../utils/coordinates.dart';
 import 'edit_event_screen.dart';
+import 'save_timeline_picture.dart';
 
 /// A single timeline memory, with media thumbnail and quick actions.
 class EventCard extends ConsumerWidget {
@@ -21,10 +22,7 @@ class EventCard extends ConsumerWidget {
   final VoidCallback? onOpenMedia;
   final ValueChanged<Person>? onPersonTap;
 
-  bool get _isImage =>
-      event.mediaType == 'image' ||
-      event.mediaType == 'boardgame' ||
-      event.mediaType.isEmpty;
+  bool get _isImage => isPictureMediaType(event.mediaType);
 
   /// Everyone tagged on the event, including people from legacy payloads.
   List<Person> get _people {
@@ -75,6 +73,23 @@ class EventCard extends ConsumerWidget {
     } catch (error) {
       if (!context.mounted) return;
       _showMessage(context, 'Could not update favourite: $error');
+    }
+  }
+
+  Future<void> _savePicture(BuildContext context, WidgetRef ref) async {
+    final baseUrl = ref.read(authControllerProvider).serverUrl;
+    try {
+      await saveTimelinePicture(
+        event: event,
+        baseUrl: baseUrl,
+        download: ref.read(mediaBytesDownloaderProvider),
+        saveBytes: ref.read(galleryImageBytesSaverProvider),
+      );
+      if (!context.mounted) return;
+      _showMessage(context, 'Picture saved to your device');
+    } catch (error) {
+      if (!context.mounted) return;
+      _showMessage(context, 'Could not save picture: $error');
     }
   }
 
@@ -167,6 +182,9 @@ class EventCard extends ConsumerWidget {
                         _Menu(
                           event: event,
                           onEdit: () => _edit(context, ref),
+                          onSavePicture: event.hasMedia && _isImage
+                              ? () => _savePicture(context, ref)
+                              : null,
                           onToggleFavorite: () => _toggleFavorite(context, ref),
                           onDelete: () => _delete(context, ref),
                         ),
@@ -290,10 +308,12 @@ class _Menu extends StatelessWidget {
     required this.onEdit,
     required this.onToggleFavorite,
     required this.onDelete,
+    this.onSavePicture,
   });
 
   final TimelineEvent event;
   final VoidCallback onEdit;
+  final VoidCallback? onSavePicture;
   final VoidCallback onToggleFavorite;
   final VoidCallback onDelete;
 
@@ -307,6 +327,7 @@ class _Menu extends StatelessWidget {
       tooltip: 'Memory options',
       onSelected: (value) {
         if (value == 'edit') onEdit();
+        if (value == 'save-picture') onSavePicture?.call();
         if (value == 'favorite') onToggleFavorite();
         if (value == 'delete') onDelete();
       },
@@ -324,6 +345,23 @@ class _Menu extends StatelessWidget {
             ],
           ),
         ),
+        if (onSavePicture != null)
+          PopupMenuItem<String>(
+            key: Key('event-save-picture-${event.id}'),
+            value: 'save-picture',
+            child: const Row(
+              children: [
+                Icon(Icons.save_alt, size: 18),
+                SizedBox(width: 12),
+                Flexible(
+                  child: Text(
+                    'Save photo to device',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
         PopupMenuItem<String>(
           key: Key('event-favorite-${event.id}'),
           value: 'favorite',

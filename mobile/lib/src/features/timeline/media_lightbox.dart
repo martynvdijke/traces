@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/cast/cast_button.dart';
 import '../../core/cast/cast_models.dart';
 import '../../data/api/server_url.dart';
 import '../../data/models/timeline_event.dart';
+import '../../state/providers.dart';
+import 'save_timeline_picture.dart';
 
 /// Full-screen, swipeable media lightbox for a list of timeline events.
-class MediaLightbox extends StatefulWidget {
+class MediaLightbox extends ConsumerStatefulWidget {
   const MediaLightbox({
     super.key,
     required this.items,
@@ -39,12 +42,13 @@ class MediaLightbox extends StatefulWidget {
   }
 
   @override
-  State<MediaLightbox> createState() => _MediaLightboxState();
+  ConsumerState<MediaLightbox> createState() => _MediaLightboxState();
 }
 
-class _MediaLightboxState extends State<MediaLightbox> {
+class _MediaLightboxState extends ConsumerState<MediaLightbox> {
   late final PageController _controller;
   late int _index;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -59,6 +63,37 @@ class _MediaLightboxState extends State<MediaLightbox> {
     super.dispose();
   }
 
+  void _showMessage(ScaffoldMessengerState? messenger, String message) {
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  /// Downloads the picture currently shown (respecting swipes via [_index])
+  /// and saves it to the device gallery. Never throws: failures surface as a
+  /// SnackBar so the lightbox stays usable.
+  Future<void> _saveCurrent() async {
+    if (_saving) return;
+    final event = widget.items[_index];
+    if (!isPictureMediaType(event.mediaType)) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _saving = true);
+    try {
+      await saveTimelinePicture(
+        event: event,
+        baseUrl: widget.baseUrl,
+        download: ref.read(mediaBytesDownloaderProvider),
+        saveBytes: ref.read(galleryImageBytesSaverProvider),
+      );
+      _showMessage(messenger, 'Picture saved to your device');
+    } catch (error) {
+      _showMessage(messenger, 'Could not save picture: $error');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.items[_index];
@@ -69,7 +104,25 @@ class _MediaLightboxState extends State<MediaLightbox> {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: Text('${_index + 1} / ${widget.items.length}'),
-        actions: [CastButton(media: castMedia)],
+        actions: [
+          if (isPictureMediaType(item.mediaType))
+            IconButton(
+              key: const Key('lightbox-save-picture'),
+              tooltip: 'Save picture to device',
+              icon: _saving
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.save_alt),
+              onPressed: _saving ? null : _saveCurrent,
+            ),
+          CastButton(media: castMedia),
+        ],
         leading: IconButton(
           icon: const Icon(Icons.close),
           tooltip: 'Close',
@@ -102,10 +155,7 @@ class _MediaPane extends StatelessWidget {
   final TimelineEvent event;
   final String baseUrl;
 
-  bool get _isImage =>
-      event.mediaType == 'image' ||
-      event.mediaType == 'boardgame' ||
-      event.mediaType.isEmpty;
+  bool get _isImage => isPictureMediaType(event.mediaType);
 
   @override
   Widget build(BuildContext context) {
