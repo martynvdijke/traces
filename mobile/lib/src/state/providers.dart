@@ -1,3 +1,6 @@
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
@@ -78,6 +81,38 @@ final galleryImageSaverProvider = Provider<GalleryImageSaver>(
   (ref) =>
       (path) => Gal.putImage(path),
 );
+
+/// Saves encoded image [bytes] to the device gallery under [name] (without an
+/// extension: [Gal.putImageBytes] detects the format from the bytes and
+/// requests storage permission itself on Android versions that need it).
+typedef GalleryImageBytesSaver = Future<void> Function(
+  Uint8List bytes,
+  String name,
+);
+
+final galleryImageBytesSaverProvider = Provider<GalleryImageBytesSaver>(
+  (ref) =>
+      (bytes, name) => Gal.putImageBytes(bytes, name: name),
+);
+
+/// Downloads the raw bytes of a media URL, used when saving a timeline
+/// picture to the device gallery. Media lives on the public `/media` route so
+/// no session cookie is needed.
+typedef MediaBytesDownloader = Future<Uint8List> Function(String url);
+
+final mediaBytesDownloaderProvider = Provider<MediaBytesDownloader>((ref) {
+  return (url) async {
+    final response = await Dio().get<List<int>>(
+      url,
+      options: Options(responseType: ResponseType.bytes),
+    );
+    final data = response.data;
+    if (data == null || data.isEmpty) {
+      throw StateError('The server returned no image data');
+    }
+    return Uint8List.fromList(data);
+  };
+});
 
 // --- Timeline year & filters ------------------------------------------------
 
