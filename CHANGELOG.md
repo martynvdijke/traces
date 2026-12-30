@@ -1,3 +1,5 @@
+## [2.19.1](https://github.com/martynvdijke/traces/compare/v2.19.0...v2.19.1) (2026-12-30)
+
 # [2.19.0](https://github.com/martynvdijke/traces/compare/v2.18.0...v2.19.0) (2026-12-29)
 
 
